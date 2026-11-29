@@ -10,7 +10,7 @@ building row's four new entries; and the inspector's waste, dirt,
 `clogged` and `fouled`.
 
 Completed in `73d1f78`, the merge of #161; the task's own commit is
-`73d1f78`. All of it is in `crates/render`, and no replay hash
+`f367997`. All of it is in `crates/render`, and no replay hash
 moved. A heap is a lumpy dome in sixteen sizes on a curve that levels
 off. Dirty water is the water sheet itself, in four steps of murk by
 its dirt to a level of water, blue to teal to olive to brown, each
