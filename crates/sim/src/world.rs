@@ -399,8 +399,8 @@ pub struct Machine {
     pub watered: bool,
     /// The label of the network the last network step found a building on.
     pub network: Option<EntityId>,
-    /// The way a spout pours, set by `pour` and `None` as built; `None`
-    /// on every other model.
+    /// The way a spout pours, or a purifier passes water (`docs/10`),
+    /// set by `pour` and `None` as built; `None` on every other model.
     pub pouring: Option<Dir>,
     /// A building with no room in its store for the waste it would make,
     /// or its water would bring (`docs/10`, Making it, and a clogged
@@ -411,7 +411,9 @@ pub struct Machine {
     /// (`docs/10`, Dirty water in a network); false as built.
     pub fouled: bool,
     /// The dirt in its tank's water, in grains (`docs/10`); zero as built
-    /// and on a model with no tank.
+    /// and on a model with no tank. A building that leaves the world
+    /// takes it with it: its tank's water goes to the ground water, which
+    /// holds no dirt.
     pub dirt: u32,
     /// `low_power` fell due during the machine's own slice, where its
     /// program is out of its body: the interpreter collects it after the
@@ -560,7 +562,8 @@ pub struct MachineRecord {
     /// A building's `watered` and `network`; absent on a bot.
     pub watered: Option<bool>,
     pub network: Option<Option<EntityId>>,
-    /// A spout's `pouring`; absent on every other model.
+    /// A spout's `pouring`, and a purifier's (`docs/10`); absent on
+    /// every other model.
     pub pouring: Option<Option<Dir>>,
     /// A building's `clogged` and `fouled` (`docs/10`); absent on a bot.
     pub clogged: Option<bool>,
@@ -595,7 +598,7 @@ impl MachineRecord {
             water: m.water,
             watered: m.is_building().then_some(m.watered),
             network: m.is_building().then_some(m.network),
-            pouring: (m.model == Model::Spout).then_some(m.pouring),
+            pouring: matches!(m.model, Model::Spout | Model::Purifier).then_some(m.pouring),
             clogged: m.is_building().then_some(m.clogged),
             fouled: m.is_building().then_some(m.fouled),
             dirt: m.dirt,
@@ -790,6 +793,16 @@ pub struct World {
     /// The tiles whose water the next water step must look at
     /// (`World::stir`); derived, never hashed.
     pub(crate) stirred: BTreeSet<usize>,
+    /// The tiles holding waste that the next water step must look at,
+    /// to dissolve what lies on a wet one (`docs/10`, Dirty water):
+    /// each tile stirred while it held waste, since the last water step
+    /// (`World::stir`). Derived, never hashed.
+    pub(crate) heaped: BTreeSet<usize>,
+    /// The tiles whose water holds dirt, which breaks down in every
+    /// water step whether or not the water moved (`docs/10`): every
+    /// tile whose `dirt` is above zero is here, and a tile here whose
+    /// dirt has gone is dropped by the next step. Derived, never hashed.
+    pub(crate) dirty: BTreeSet<usize>,
 }
 
 impl World {
@@ -857,6 +870,8 @@ impl World {
             springs,
             sinks,
             stirred: BTreeSet::new(),
+            heaped: BTreeSet::new(),
+            dirty: BTreeSet::new(),
         };
         for idx in wet_at_start {
             world.stir(idx);
@@ -1029,6 +1044,8 @@ impl World {
             springs: self.springs.clone(),
             sinks: self.sinks.clone(),
             stirred: self.stirred.clone(),
+            heaped: self.heaped.clone(),
+            dirty: self.dirty.clone(),
         }
     }
 

@@ -309,13 +309,19 @@ fn a_program_reads_waste_dirt_clogged_and_fouled() {
         s.world.tiles[idx].waste = num("1.5");
         s.world.tiles[idx].dirt = 250;
     }
-    machine_mut(&mut s, depot).dirt = 500;
-    machine_mut(&mut s, depot).fouled = true;
+    // By fiat, and after a network step, which sets `fouled` afresh and
+    // breaks a tank's dirt down (`docs/10`, Dirty water in a network): a
+    // program runs before the tick's network step, and reads this.
+    let foul = |s: &mut Sim| {
+        machine_mut(s, depot).dirt = 500;
+        machine_mut(s, depot).fouled = true;
+    };
     let bot_program = "m = me()\nlog(m.dirt, m.load['waste'])\ntry:\n    log(m.clogged)\nexcept AttributeError:\n    log('no clogged')\ntry:\n    log(m.fouled)\nexcept AttributeError:\n    log('no fouled')\nt = tile(-7, -3)\nlog(t.state, t.waste, t.dirt)\nlog(tile(0, 3))\nwait(1000)\n";
     let depot_program =
         "m = me()\nlog(m.clogged, m.fouled, m.dirt, m.store['waste'])\nwait(1000)\n";
     // A tick first, so that the team has seen what it sees.
     s.step(&[], &[]);
+    foul(&mut s);
     let all = run_all(
         &mut s,
         vec![
@@ -348,6 +354,7 @@ fn a_program_reads_waste_dirt_clogged_and_fouled() {
     assert_eq!(unseen.state, TileState::Unknown);
     assert_eq!((unseen.waste, unseen.dirt), (Num::ZERO, 0));
     // And the snapshot carries what the memory and the record hold.
+    foul(&mut s);
     let snap = s.snapshot();
     let team = snap.teams.iter().find(|t| t.id == T0).unwrap();
     let (_, tile) = team.tiles.iter().find(|(p, _)| *p == near).unwrap();

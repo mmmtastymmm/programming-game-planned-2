@@ -872,18 +872,20 @@ impl<'a> GameHost<'a> {
         Ok(HostCall::Value(Value::None))
     }
 
-    /// `pour(dir)` (Q67; `docs/09`, Pumps, tanks and spouts): a spout's
-    /// alone, and it takes no ticks, as `set_color` takes none — so a
-    /// busy spout is refused, and a `dying` one, which may begin no
-    /// action but the few `docs/02` names. The direction is `"n"`, `"e"`,
-    /// `"s"` or `"w"`, or `None` to pour nowhere; anything else is a
-    /// `ValueError`.
+    /// `pour(dir)` (Q67; `docs/09`, Pumps, tanks and spouts): a spout's,
+    /// and a purifier's (Q69; `docs/10`, The four buildings), whose
+    /// outlet it sets, and no other model's. It takes no ticks, as
+    /// `set_color` takes none — so a busy one is refused, and a `dying`
+    /// one, which may begin no action but the few `docs/02` names. The
+    /// direction is `"n"`, `"e"`, `"s"` or `"w"`, or `None` to pour
+    /// nowhere; anything else is a `ValueError`.
     fn pour(&mut self, args: &[Value]) -> R<HostCall> {
         let [dir] = args else {
             return Err(type_error());
         };
         let me = self.me();
-        if me.model != Model::Spout || me.action.is_some() || me.dying {
+        let pours = matches!(me.model, Model::Spout | Model::Purifier);
+        if !pours || me.action.is_some() || me.dying {
             return Err(value_error());
         }
         let pouring = match dir {

@@ -131,7 +131,7 @@ pub fn machine_record(world: &mut World, r: &MachineRecord) -> Value {
     fields.push(("flooded", Value::Bool(r.flooded)));
     // The water network (`docs/09`): what its tank holds and the most it
     // can, in levels, on every machine; `watered` and `network` on a
-    // building; `pouring` on a spout.
+    // building; `pouring` on a spout, and on a purifier (`docs/10`).
     let per_level = world.data.world.water.parts;
     let tank = world.data.model(r.model.name()).tank;
     fields.push(("water", levels(u64::from(r.water), per_level)));

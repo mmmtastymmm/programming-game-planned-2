@@ -7,7 +7,9 @@
 //! desync, since nothing here reaches the sim's state but through its API.
 #![allow(clippy::arithmetic_side_effects)]
 
-use sim::data::WaterData;
+use lang::Num;
+use lang::num::SCALE;
+use sim::data::{WasteData, WaterData};
 use sim::map::{Height, Terrain};
 use sim::world::Model;
 use sim::{Command, CommandKind, Data, Map, Sim, TeamId, TilePos, bundle_of};
@@ -515,12 +517,20 @@ fn a_tile_raised_under_water_sheds_it() {
 
 /// The water step as `docs/09` states it, by a walk of every tile: what
 /// the sim's step, which looks only at tiles that may have changed, must
-/// leave.
+/// leave. With it, `docs/10`'s four rules of dirt, each at the place in
+/// the step that doc names: the waste on a tile as the raw count of a
+/// `num`, the dirt in its water in grains.
 struct Walk {
     width: usize,
     open: Vec<bool>,
     height: Vec<u32>,
     water: Vec<u32>,
+    waste: Vec<i128>,
+    dirt: Vec<u32>,
+    /// How often waste dissolved, dirt moved with a gift, a sink took
+    /// some, a film dried with dirt in it, and dirt broke down: what the
+    /// test saw of each rule.
+    seen: [u64; 5],
     spring: Vec<Option<u32>>,
     head: Vec<Option<u32>>,
     sink: Vec<Option<u32>>,
@@ -546,6 +556,9 @@ impl Walk {
                 .map(|t| u32::from(t.height.level()))
                 .collect(),
             water: w.tiles.iter().map(|t| t.water).collect(),
+            waste: w.tiles.iter().map(|t| t.waste.raw()).collect(),
+            dirt: w.tiles.iter().map(|t| t.dirt).collect(),
+            seen: [0; 5],
             spring: w.tiles.iter().map(|t| t.spring).collect(),
             head: w.tiles.iter().map(|t| t.head).collect(),
             sill: w.tiles.iter().map(|t| t.sill).collect(),
@@ -557,9 +570,21 @@ impl Walk {
 
     // The index names one tile in every array at once.
     #[allow(clippy::needless_range_loop)]
-    fn step(&mut self, wd: WaterData) {
+    fn step(&mut self, wd: WaterData, waste: WasteData) {
         let n = self.water.len();
         let mut fed = vec![false; n];
+        // Dirt that goes with `given` parts out of `held`.
+        let share = |dirt: u32, given: u32, held: u32| {
+            (u64::from(dirt) * u64::from(given) / u64::from(held)) as u32
+        };
+        // 10's first: waste on a wet tile dissolves, before the springs.
+        for i in 0..n {
+            if self.waste[i] > 0 && self.water[i] >= wd.wet {
+                self.dirt[i] += (self.waste[i] * i128::from(waste.grains) / SCALE) as u32;
+                self.waste[i] = 0;
+                self.seen[0] += 1;
+            }
+        }
         for &i in &self.order {
             if let Some(rate) = self.spring[i] {
                 let surface = self.height[i] * wd.parts + self.water[i];
@@ -577,6 +602,9 @@ impl Walk {
         for _ in 0..wd.passes {
             let mut gave = vec![0u32; n];
             let mut got = vec![0u32; n];
+            // 10's second: each gift's share of the giver's dirt.
+            let mut dirt_gave = vec![0u32; n];
+            let mut dirt_got = vec![0u32; n];
             for i in 0..n {
                 if !self.open[i] || self.water[i] == 0 {
                     continue;
@@ -603,11 +631,22 @@ impl Walk {
                     gave[i] += given;
                     got[b] += given;
                     left -= given;
+                    if given > 0 {
+                        let grains = share(self.dirt[i], given, self.water[i]);
+                        dirt_gave[i] += grains;
+                        dirt_got[b] += grains;
+                        self.seen[1] += u64::from(grains > 0);
+                    }
                 }
             }
             for i in 0..n {
                 self.water[i] = self.water[i] - gave[i] + got[i];
                 fed[i] |= got[i] > 0;
+                self.dirt[i] = self.dirt[i] - dirt_gave[i] + dirt_got[i];
+                // A tile with no water has no dirt.
+                if self.water[i] == 0 {
+                    self.dirt[i] = 0;
+                }
             }
         }
         for &i in &self.order {
@@ -618,6 +657,12 @@ impl Walk {
                     None => u32::MAX,
                 };
                 let down = rate.min(self.water[i]).min(above);
+                // What a sink takes carries its share, which is gone.
+                if down > 0 {
+                    let gone = share(self.dirt[i], down, self.water[i]);
+                    self.dirt[i] -= gone;
+                    self.seen[2] += u64::from(gone > 0);
+                }
                 self.water[i] -= down;
                 self.ground += u64::from(down);
             }
@@ -627,7 +672,16 @@ impl Walk {
             if thin && self.spring[i].is_none() && !fed[i] {
                 self.ground += u64::from(self.water[i]);
                 self.water[i] = 0;
+                // 10's third: drying leaves the dirt behind as waste.
+                self.waste[i] += i128::from(self.dirt[i]) * SCALE / i128::from(waste.grains);
+                self.seen[3] += u64::from(self.dirt[i] > 0);
+                self.dirt[i] = 0;
             }
+        }
+        // 10's fourth, last: every tile that holds dirt loses some.
+        for i in 0..n {
+            self.seen[4] += u64::from(self.dirt[i] > 0);
+            self.dirt[i] = self.dirt[i].saturating_sub(waste.decay);
         }
     }
 }
@@ -643,7 +697,17 @@ fn the_step_leaves_what_a_walk_of_every_tile_leaves() {
         seed ^= seed << 17;
         seed % below
     };
+    // The heaps of waste are drawn from a stream of their own, so the
+    // ground and the water are the ones this test always drew.
+    let mut heap_seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next_heap = move |below: u64| {
+        heap_seed ^= heap_seed << 13;
+        heap_seed ^= heap_seed >> 7;
+        heap_seed ^= heap_seed << 17;
+        heap_seed % below
+    };
     let mut rounds = 0;
+    let mut seen = [0u64; 5];
     for round in 0..16 {
         let mut heights_owned: Vec<String> = Vec::new();
         for _ in 0..8 {
@@ -676,7 +740,11 @@ fn the_step_leaves_what_a_walk_of_every_tile_leaves() {
                 extra.push_str(&format!("sill = {}\n", 5 + next(3)));
             }
         }
-        let data = lab_data();
+        // Dirt counted as shipped, and breaking down at a rate of the
+        // lab's own, slow enough that a heap's dirt travels.
+        let mut data = lab_data();
+        data.world.waste.grains = 1000;
+        data.world.waste.decay = 3;
         let text = map_text(terrain, Some(heights), &extra);
         // A spring that fell on rock, or on another, is a map to skip.
         let Ok(map) = Map::parse(&text, &data) else {
@@ -707,18 +775,47 @@ fn the_step_leaves_what_a_walk_of_every_tile_leaves() {
                 sim.world.set_height(i, Height::new(level, 9).unwrap());
                 walk.height[i] = u32::from(level);
             }
+            // And now and then a heap of waste lands on a tile, wet or
+            // dry, of up to four units and no whole number of grains;
+            // one in three on a sink's tile, so that sinks meet dirt.
+            if next_heap(3) == 0 {
+                let sinks: Vec<usize> = (0..n).filter(|i| walk.sink[*i].is_some()).collect();
+                let i = if next_heap(3) == 0 && !sinks.is_empty() {
+                    sinks[next_heap(sinks.len() as u64) as usize]
+                } else {
+                    next_heap(n as u64) as usize
+                };
+                if sim.world.tiles[i].terrain == Terrain::Ground {
+                    let heap = next_heap(4 * SCALE as u64) as i128;
+                    let held = sim.world.tiles[i].waste.raw();
+                    sim.world.tiles[i].waste = Num::from_raw(held + heap);
+                    sim.world.stir(i);
+                    walk.waste[i] += heap;
+                }
+            }
             sim.step(&[], &[]);
-            walk.step(data.world.water);
+            walk.step(data.world.water, data.world.waste);
             let now: Vec<u32> = sim.world.tiles.iter().map(|t| t.water).collect();
             assert_eq!(now, walk.water, "round {round}, tick {tick}");
+            let dirt: Vec<u32> = sim.world.tiles.iter().map(|t| t.dirt).collect();
+            assert_eq!(dirt, walk.dirt, "round {round}, tick {tick}: dirt");
+            let waste: Vec<i128> = sim.world.tiles.iter().map(|t| t.waste.raw()).collect();
+            assert_eq!(waste, walk.waste, "round {round}, tick {tick}: waste");
             assert_eq!(
                 sim.world.ground_water, walk.ground,
                 "round {round}, tick {tick}"
             );
             assert_eq!(sim.world.water_total(), total, "round {round}, tick {tick}");
         }
+        for (all, this) in seen.iter_mut().zip(walk.seen) {
+            *all += this;
+        }
     }
     assert!(rounds >= 4, "only {rounds} random maps were valid");
+    // Each of dirt's rules was met, and often: waste dissolving, dirt
+    // carried by a gift and taken by a sink, a film drying with dirt in
+    // it, and dirt breaking down.
+    assert!(seen.iter().all(|times| *times >= 20), "{seen:?}");
 }
 
 #[test]
