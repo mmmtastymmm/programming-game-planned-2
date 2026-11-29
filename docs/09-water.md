@@ -8,7 +8,9 @@ the water half of `crates/sim` is built from, and it is normative: two
 implementers reading it must produce the same tick-by-tick behavior
 (design-invariant DI7). The ground water stands on — every tile's height,
 and the digging, filling and mining that change it — is
-[03-world](03-world.md)'s.
+[03-world](03-world.md)'s. The machines themselves — their models,
+attributes, senses and actions — are [02-machines](02-machines.md)'s, and
+each row there that touches water cites this doc for the rule.
 
 ## Decided
 
@@ -387,14 +389,15 @@ the rate in levels a tick or `None` — as the
 team sees them, or as it last saw them on a remembered tile (Q21) — and
 `pipes`, the sorted team numbers with a pipe on it (Q67). A machine's
 record carries `flooded`, and its `water` and `tank`, in levels; a
-building's, `watered` and `network`; a spout's, `pouring`. `water()`
-returns the team's networks as the last network step kept them, as
-`power()` (`02`) does its grids, each a record of `network`, `supply`,
-`drain`, `stored` and `capacity`; `pipes()`, the tiles carrying the
-team's pipe, as `wires()` does. `pour(dir)` is a spout's alone and takes
-no ticks. The ground water is read by no program. `pipe`, `unpipe`,
-`pour`, `water` and `pipes` each have a row in the `[game]` cost table
-and in `[power.cost]` (`02`, `08`).
+building's, `watered` and `network`; a spout's, `pouring` (`02`,
+attributes). `water()` returns the team's networks as the last network
+step kept them, as `power()` (`02`) does its grids, each a record of
+`network`, `supply`, `drain`, `stored` and `capacity`; `pipes()`, the
+tiles carrying the team's pipe, as `wires()` does (`02`, Senses).
+`pour(dir)` is a spout's alone and takes no ticks (`02`, Actions). The
+ground water is read by no program. `pipe`, `unpipe`, `pour`, `water`
+and `pipes` each have a row in the `[game]` cost table and in
+`[power.cost]` (`02`, `08`).
 
 ## Data
 
