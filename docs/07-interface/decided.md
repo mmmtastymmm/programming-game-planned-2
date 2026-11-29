@@ -30,7 +30,10 @@
   of jobs between bots by rank) and `jobs` (the starter bot's build,
   paint, wire, pipe, ground, recharge and patrol steps — the wire step
   and the pipe step (Q67), carrying out the team's wire and pipe plans,
-  the ground step (Q65), carrying out its ground plans, and the
+  the ground step (Q65), carrying out its ground plans, the waste
+  step (Q69), emptying the team's printers and purifiers at half full
+  into the nearest landfill, composter or incinerator, or with none
+  onto one heap clear of the base, and the
   recharge step, taking a bot low on charge to
   the nearest powered building that holds some, which the starter's
   `interrupts/on_low_power.py` calls, as Q62 and Q63 added). `robots/bot.py` imports `jobs` and is the loop
