@@ -1014,6 +1014,16 @@ impl Sim {
                 *d = d.checked_add(flood).unwrap_or(Num::MAX);
             }
         }
+        // Every building the last network step left fouled, its need
+        // met with dirty water, loses `waste.fouled_damage` (`docs/10`,
+        // Dirty water in a network).
+        let fouled = w.data.world.waste.fouled_damage;
+        if fouled > Num::ZERO {
+            for m in w.machines.values().filter(|m| m.fouled) {
+                let d = hits.entry(m.id).or_insert(Num::ZERO);
+                *d = d.checked_add(fouled).unwrap_or(Num::MAX);
+            }
+        }
         // Every bot standing on a tile that holds waste loses
         // `waste.damage`; a building takes nothing from it (`docs/10`,
         // Waste on the ground).

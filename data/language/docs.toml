@@ -64,10 +64,12 @@ it can hold) and `flooded`; `load`, `color`, `flat` (out of power) and
 `move`) for a bot; `store`, `powered` and `grid` for a building. Every
 machine also has `water` (what its tank holds, in levels) and `tank`
 (what it can hold); a building has `watered` and `network`, and a spout
-`pouring`. Every machine has `dirt` (the waste dissolved in its tank's
-water, in units of waste), and a building `clogged` (it has no room for
-its waste, and stops as a dark one does) and `fouled` (its water came to
-it dirty).
+or a purifier `pouring`. Every machine has `dirt` (the waste dissolved
+in its tank's water, in units of waste), and a building `clogged` (it
+has no room for its waste, or for the dirt of the water it would use or
+pass, and stops as a dark one does) and `fouled` (its water came to it
+dirty: the dirt joins its store as waste, and it loses a little health
+every tick while it is).
 
 A flooded machine loses health every tick: a bot in more water than it
 wades, a building on a wet tile. A flooded bot cannot move, and a flooded
@@ -388,8 +390,16 @@ Turn this spout to pour onto the tile beside it to the "n", "e", "s" or
 ticks. A spout pours what its water network can give, up to its
 `pour_rate` a tick, onto ground at any height; one facing rock or the
 edge of the map pours nothing, and neither does a dark or a dry one.
+The water it pours brings its dirt onto the tile with it.
 
-Raises ValueError for any other value, and on anything but a spout."""
+A purifier is turned the same way: it passes water from the network on
+the tile behind it to the one on the tile it is turned to, up to its
+`purify_rate` a tick, clean, and keeps the dirt in its store as waste.
+It passes nothing while it is turned to None, or is dark, dry, flooded
+or clogged, and it is clogged when its store has no room for the dirt.
+
+Raises ValueError for any other value, and on anything but a spout or a
+purifier."""
 
 # -------------------------------------------------- language builtins ---
 
