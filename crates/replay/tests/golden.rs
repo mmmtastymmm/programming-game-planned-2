@@ -8,7 +8,8 @@
 //! ```
 //!
 //! and the PR explains the hash change. The scenario: the first map, with
-//! a spring and a sink in its south-west lake, a player team running the bundles under `tests/golden/player/`, and the
+//! a sink added beside the spring in its south-west lake, a player team
+//! running the bundles under `tests/golden/player/`, and the
 //! Fool as the opposition, with a **mid-match redeploy** of the player's
 //! `bot` deployment (T7: the hash-affecting path most likely to differ
 //! between peers), a speed change, and marks — among them a printer plan
@@ -55,24 +56,26 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<String, sim::Bundle> {
     sim::script::read_tree(dir).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The fixture's map: the first map, with water that moves. A spring in
-/// the south-west lake's far corner brings ground water up to the lake's
-/// rim, and a sink beside it takes the lake down to half a level below,
-/// so there is a flow across the lake on every tick of the match, and the
-/// channel the scenario cuts from it stays fed. The spring brings up
-/// twice what the sink takes, so that the sink still has water to take
-/// while the scenario's pump lifts a sink's worth from the hollow (Q67).
-/// The first map gets water of its own with T47; until then the fixture
-/// adds its own.
+/// The fixture's map: the first map, with water that moves. The map has a
+/// spring in the far corner of its south-west lake, which brings ground
+/// water up to the lake's rim (T47); the fixture adds a sink beside it,
+/// which takes the lake down to half a level below, so there is a flow
+/// across the lake on every tick of the match, and the channel the
+/// scenario cuts from it stays fed. The spring brings up twice what the
+/// sink takes, so that the sink still has water to take while the
+/// scenario's pump lifts a sink's worth from the hollow (Q67).
+///
+/// The scenario is timed against this map tick by tick: the ids in
+/// `player/robots/bot.py` and `water/main.py`, and the ticks below, were
+/// found on it by hand, and what a bot sees changes how long it thinks.
+/// A change to the first map's ground is a change to all of them.
 fn fixture_map() -> String {
-    let first = std::fs::read_to_string(data_dir().join("maps/first.toml")).expect("first map");
-    let key = "terrain = \"\"\"";
-    assert!(first.contains(key), "the first map has no terrain key");
-    let mut text = first.replacen(key, &format!("ground_water = 2\n{key}"), 1);
-    text.push_str(
-        "\n[[spring]]\nat = [-10, -6]\nrate = \"0.1\"\nhead = 4\n\n\
-         [[sink]]\nat = [-9, -6]\nrate = \"0.05\"\nsill = \"3.5\"\n",
+    let mut text = std::fs::read_to_string(data_dir().join("maps/first.toml")).expect("first map");
+    assert!(
+        text.contains("[[spring]]\nat = [-10, -6]"),
+        "the first map has no spring in its south-west lake"
     );
+    text.push_str("\n[[sink]]\nat = [-9, -6]\nrate = \"0.05\"\nsill = \"3.5\"\n");
     text
 }
 
@@ -82,7 +85,7 @@ const HOLLOW: TilePos = TilePos::new(-10, -3);
 /// The channel: the tile between the hollow and the lake, dug last.
 const CHANNEL: TilePos = TilePos::new(-10, -4);
 /// The ticks the pylon's plan and the channel's are agreed for: after the
-/// hollow is dug, at about tick 350, and after the pylon stands in it,
+/// hollow is dug, at about tick 325, and after the pylon stands in it,
 /// five ticks from its plan. A pylon lasts fifty ticks flooded, so the
 /// channel is early enough for the run to see it die.
 const PYLON_MARK: u64 = 360;
@@ -97,9 +100,9 @@ const FILLED: TilePos = TilePos::new(-2, 7);
 const MINED: TilePos = TilePos::new(0, 6);
 
 /// The tick the waterworks program and its plans are agreed for (Q67):
-/// two ticks after the planned printer's site is full, at 384, which is
+/// two ticks after the planned printer's site is full, at 397, which is
 /// when the haulers run out of anything to haul to.
-const WATERWORKS: u64 = 386;
+const WATERWORKS: u64 = 399;
 /// The waterworks, south of the base beside the flooded hollow: the wire
 /// that carries the base's grid down to the tank, the tank, the pump west
 /// of it and north of the hollow, the tile east of the tank that takes a
@@ -352,8 +355,8 @@ fn golden_replay() -> Replay {
 /// The tick the golden scenario's `bot` redeploy to the guards is agreed
 /// for, of its 540: after the pacing bot has run its battery down to the
 /// low-power level and recharged, and the last of the planned buildings
-/// is on its way up — the waterworks' sites are full by about tick 480,
-/// and stand and pump by themselves from 492.
+/// is on its way up — the waterworks' sites are full by about tick 487,
+/// and stand and pump by themselves from 505.
 const REDEPLOY: u64 = 500;
 
 fn charger_plan(map: &Map) -> TilePos {
@@ -725,7 +728,7 @@ fn golden_scenario_is_alive() {
     });
     assert!(ore_moved, "no ore was ever picked");
     assert_eq!(w.speed, 2, "the SetSpeed did not land");
-    // The bots built the planned printer (by about tick 435), so the
+    // The bots built the planned printer (by about tick 457), so the
     // player ends with two, and the plan was consumed.
     let printers: Vec<u32> = w
         .machines

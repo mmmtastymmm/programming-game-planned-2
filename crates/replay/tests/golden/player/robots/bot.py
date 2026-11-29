@@ -37,7 +37,7 @@ runner = {"stage": 0, "bonked": False}
 # team's ground plans, standing west of each, and places and fills the
 # site of a building plan beside it — all of it south of the base, by the
 # lake, so that it leaves the base's own sites to the others.
-DIGGER = 25
+DIGGER = 24
 
 
 def crew():

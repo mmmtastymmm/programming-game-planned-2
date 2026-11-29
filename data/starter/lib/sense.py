@@ -15,6 +15,8 @@ from geo import dist2
 FAR: int = 1000
 # The least charge a building must hold to be worth walking to.
 SIP: int = 10
+# The deepest water, in levels, a bot walks into (data/world.toml).
+WADE: int = 1
 
 
 def seen_tiles() -> list[Tile]:
@@ -41,13 +43,17 @@ def known(x: int, y: int) -> bool:
 
 def passable(x: int, y: int) -> bool:
     """True if a bot could stand on (x, y), as far as the team knows: ground
-    with no building on it.
+    with no building on it, under water no deeper than a bot wades (WADE).
 
-    An unknown tile counts as passable, so a route may lead into the fog;
-    another bot standing there does not count, since it will move.
+    Whether a bot can step onto it from where it is depends on the two
+    tiles' heights as well: nav.can_step answers that. An unknown tile
+    counts as passable, so a route may lead into the fog; another bot
+    standing there does not count, since it will move.
     """
     t = tile(x, y)
-    return t is None or (t.terrain == "ground" and t.building is None)
+    return t is None or (
+        t.terrain == "ground" and t.building is None and t.water <= WADE
+    )
 
 
 def buildable(x: int, y: int) -> bool:

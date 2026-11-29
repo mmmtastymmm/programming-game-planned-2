@@ -37,6 +37,7 @@ from act import try_pipe, try_unpipe
 from act import try_dig, try_fill, try_mine
 from nav import approach
 from share import rank
+from nav import march
 
 # Ore a bot carries at most (data/machines.toml).
 CAPACITY: int = 10
@@ -332,29 +333,25 @@ def mark_step() -> bool:
 
 
 def patrol_step(leg: int, steps: int) -> tuple[int, int]:
-    """One step of the patrol, which uncovers the map as it goes.
+    """One stretch of the patrol, which uncovers the map as it goes.
 
     leg is the direction being walked (an index into DIRS) and steps how
     many steps this leg has taken; returns both for the next call. The bot
-    walks straight until the leg has taken LEG_STEPS steps, or the tile
-    ahead is off the map, rock, water or a building, or another bot is in
-    the way; then it turns right and starts the next leg. Walking to each
-    edge in turn and turning rounds the map, so the loop grows with the map
-    and the patrol costs the same on any: one tile looked at and one step.
-    It used to measure the part of the map the team had seen first, which
-    cost a unit per seen tile every step and on a big map was most of the
-    tick budget.
+    walks straight, a stride of steps at a time (nav.march), until the leg
+    has taken LEG_STEPS steps or the tile ahead is not one it may step
+    onto: off the map, rock, a building, a cliff up or down, or water
+    deeper than it wades. Then it turns right and starts the next leg. It
+    never steps off a drop, and where another bot stands in its way it
+    steps round it. Walking to each edge in turn and turning rounds the
+    map, so the loop grows with the map and the patrol costs the same on
+    any: two tiles looked at for each step.
 
-    A tile next to the bot that the team does not know is off the map: a
-    bot always sees the tiles around it.
+    The steps of a stride follow one another without the bot's other jobs
+    being looked for in between, which is what lets it reach its full
+    pace and hold it; they are looked for again between strides.
     """
-    d = DIRS[leg]
-    ahead = step(me().pos, d)
-    if (
-        steps >= LEG_STEPS
-        or not known(ahead[0], ahead[1])
-        or not passable(ahead[0], ahead[1])
-        or not try_move(d)
-    ):
-        return (leg + 1) % 4, 0
-    return leg, steps + 1
+    if steps < LEG_STEPS:
+        took = march(DIRS[leg])
+        if took:
+            return leg, steps + took
+    return (leg + 1) % 4, 0

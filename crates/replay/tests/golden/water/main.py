@@ -33,10 +33,10 @@ ME = me().id
 # The ninth bot the first printer printed digs, as in bot.py; the bot
 # that lays the wire down the column from the base; and the one that
 # lays the line's wire and pipe and then digs the hollow.
-DIGGER = ME == 25
+DIGGER = ME == 24
 WIRER = ME == 5
-LINER = ME == 11
-HOME = {3: SPOUT, 5: PUMP, 8: PUMP, 11: SPOUT, 14: SPOUT, 23: PUMP}.get(ME, TANK)
+LINER = ME == 14
+HOME = {3: SPOUT, 5: PUMP, 8: PUMP, 12: SPOUT, 14: SPOUT, 22: PUMP}.get(ME, TANK)
 state = {"deliver": me().load["ore"] >= CAPACITY, "lines": WIRER or LINER}
 
 
