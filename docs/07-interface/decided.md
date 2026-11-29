@@ -84,6 +84,16 @@
   machine carries a mark over it, beside the power mark's place. The
   inspector gives the hovered tile's height and water, a spring's or a
   sink's rate, and a selected machine's `flooded`.
+- **Waste shows on the map (Q69).** Waste on the ground is drawn as a
+  heap that grows with its amount, and dirty water takes a murk that
+  deepens with its dirt. A landfill, a composter, an incinerator and a
+  purifier have bodies of their own, the first three showing how full
+  they are, an incinerator when it burns and a purifier which way it
+  passes water; a clogged building and a
+  fouled one each carry a mark, beside the power mark's place. The
+  inspector gives the hovered tile's waste and dirt, a selected
+  machine's `clogged` and `fouled`, and its tank's dirt. The building
+  row gains the four models.
 - **The water network shows on the map, and the strip plans it (Q67,
   amending Q37).** A team's pipe is drawn as its wire is, in water's
   color, and an aqueduct's joins as a pylon's lines; a tank shows how

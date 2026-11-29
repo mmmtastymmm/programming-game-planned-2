@@ -157,6 +157,12 @@ tile is not dried.
 An implementation must leave the state these steps leave, however it
 finds it. Still water gives nothing, so a settled lake need cost nothing.
 
+**Dirt (Q69).** Water may hold dirt, waste dissolved in it. Where waste
+dissolves, how dirt moves with a gift and with what a sink takes, what
+drying leaves and how dirt breaks down are [10-waste](10-waste.md)'s,
+each at the place in these five steps it names; none of it changes how
+much water moves or where.
+
 ## Springs and sinks
 
 The **ground water** is one whole number of parts for the whole map,
@@ -265,9 +271,11 @@ holds it up.
 ### Networks
 
 A team's **water conductors** are the tiles carrying its pipe (`03`) and
-the tiles of its buildings, sites excluded. Two are **joined** when they
+the tiles of its buildings, sites and purifiers excluded: a purifier
+(Q69; `10`) stands between two networks and joins neither. Two
+conductors are **joined** when they
 are adjacent, and an aqueduct's tile is joined besides to the tile of
-every aqueduct and building of its team, sites excluded, within the
+every aqueduct and building of its team, sites and purifiers excluded, within the
 aqueduct's `span`, by squared distance, whatever stands between. A
 **network** is a set of a team's water conductors joined to one another
 that holds at least one building; its **label** is the least entity id
@@ -302,7 +310,9 @@ for each team in order:
       takes nothing and is **dry**.
    2. *The spouts.* Each spout that is pouring (below), in ascending
       entity id, draws up to its `pour_rate`, or as much as there is,
-      and those parts land on the tile it faces.
+      and those parts land on the tile it faces. A purifier whose inlet
+      is on this network draws here too, in its turn by entity id, into
+      its own tank (Q69; `10`).
    3. *What is left.* The tanks are filled in ascending entity id, each
       to its `tank`, by what the pumps may still lift. A pump lifts
       nothing that nothing takes.
@@ -322,6 +332,11 @@ match is built with its networks traced, every building watered and the
 figures kept as they then stand. A building completed in step 3 is
 watered and on no network until this step. A site is on no network and
 is not watered, and neither matters.
+
+Every draw carries its share of the dirt in the water it draws, a
+network's purifiers strain it, and a need met with dirty water leaves
+its building fouled (Q69; `10`, Dirty water in a network). None of it
+changes how much water is drawn.
 
 ### A dry building
 

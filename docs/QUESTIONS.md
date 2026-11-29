@@ -26,7 +26,7 @@ Known-wrong *decided* text is not a question — it goes in
 [PROBLEMS.md](PROBLEMS.md). Raw unsorted observations go in
 [INBOX.md](INBOX.md).
 
-**Status 2026-11-28.** Every question this file has issued is answered
+**Status 2026-11-29.** Every question this file has issued is answered
 except the one under **Open** below, which I12 raised. Q33 through Q39 and Q41 were each opened and answered in one
 commit as [07-interface](07-interface.md) was written and revised, and
 their rulings are `07`'s Decided entries — Q39 amending Q33's panel to a
@@ -80,7 +80,12 @@ pumps, tanks, spouts, pipes and aqueducts — was opened and answered in
 one commit, amends Q10, Q27, Q37, Q42 and Q65, and is `09`'s, with
 entries in `02`, `03`, `06`, `07` and `08`. Q68 — ground no higher than
 the seer never blocks its sight — was opened and answered in one commit
-from seeing what Q65's line of sight hid, amends Q65, and is `03`'s. The
+from seeing what Q65's line of sight hid, amends Q65, and is `03`'s. Q69
+— waste that buildings make and clog on, that bots haul, burn, compost
+or dump, and that turns water dirty — was opened and answered in one
+commit, amends Q22, Q42, Q62, Q65 and Q67, and is
+[10-waste](10-waste.md)'s, with entries in `02`, `03`, `06`, `07`, `08`
+and `09`. The
 rulings of Q7, Q9, Q21,
 Q22, Q23, Q24, Q25, Q30, Q42, Q43, Q62 and Q65 are
 [02-machines](02-machines.md)'s Decided entries, `docs/03` cites Q21 and

@@ -110,6 +110,11 @@ pass.
   networks served oldest first, dry buildings, pumps, tanks, spouts,
   pipes and aqueducts) are its Decided entries, and they are not
   repeated here.
+- **Waste's ruling lives in [10-waste](10-waste.md)** — Q69 (buildings
+  that make waste and clog on it, bots that haul it to a landfill, a
+  composter or an incinerator or dump it, waste on the ground, dirty
+  water, and a purifier) is its Decided entry, and it is not repeated
+  here.
 - **The architecture's rulings live in [06-architecture](06-architecture.md)**
   — Q6 (the speed), Q10 with Q26, Q27 and Q28 (the command log and marks),
   Q12 (scheduling), Q15 (the renderer), Q32 (the paused driver) and Q55
@@ -150,6 +155,7 @@ inserted without renumbering:
 | `07` | Interface — the screen, the editor, how a fault reaches the player, how a machine on the map reads | — |
 | `08` | Power — batteries and charge, a bot's low power, grids and how they are served, dark buildings, pylons and wire | — |
 | `09` | Water — what stands on the ground and how it flows, springs, sinks and the ground water, wading and flooding, and the water network: pumps, tanks, spouts, pipes and aqueducts | — |
+| `10` | Waste — the resource, a clogged building, hauling and dumping, waste on the ground, dirty water on the map and in a network, and the landfill, composter, incinerator and purifier | — |
 
 Each becomes a doorway plus a parts directory only when it outgrows one file
 (CLAUDE.md, *Splitting a doc*).
