@@ -40,6 +40,10 @@ pub const PIPE: &str = "pipe";
 /// The resource a dug tile yields and a filled one takes (Q65).
 pub const EARTH: &str = "earth";
 
+/// The resource buildings make as they work (Q69; `docs/10`): the one
+/// kind that lies on a tile, and the one a bot may `dump`.
+pub const WASTE: &str = "waste";
+
 /// A team's six plans on one tile.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Plans {
@@ -297,6 +301,12 @@ pub enum Effect {
         to: TilePos,
         target: EntityId,
     },
+    /// Put the bot's whole load of `kind` on the tile `at` (Q69;
+    /// `docs/10`, Hauling it).
+    Dump {
+        kind: String,
+        at: TilePos,
+    },
     Wait,
 }
 
@@ -310,6 +320,11 @@ pub enum Slot {
 pub enum PickSource {
     Deposit(TilePos),
     Depot(EntityId),
+    /// Any building's store, which waste is picked from (Q69; `docs/10`,
+    /// Hauling it).
+    Store(EntityId),
+    /// What lies on a tile: waste, the one kind that does.
+    Tile(TilePos),
 }
 
 /// An action in progress: its `busy` name, the ticks remaining, its effect.
@@ -442,6 +457,14 @@ impl Machine {
     /// three are apart, and any stops it.
     pub fn is_stopped(&self) -> bool {
         self.is_dark() || self.is_dry() || self.is_clogged()
+    }
+
+    /// What it spills as it leaves the world (`docs/10`, Hauling it): a
+    /// building's store of waste, onto its tile. A bot is no building,
+    /// and its load goes with it.
+    pub(crate) fn spilling(&self) -> Option<(TilePos, Num)> {
+        let held = self.store.get(WASTE).copied().unwrap_or(Num::ZERO);
+        (self.is_building() && held > Num::ZERO).then_some((self.pos, held))
     }
 
     pub fn busy(&self) -> Option<&'static str> {
@@ -1084,7 +1107,8 @@ impl World {
         self.machines.values().any(|m| m.occupies(p))
     }
 
-    /// Buildable (`docs/03`): ground, no deposit, no building.
+    /// Buildable (`docs/03`): ground, no deposit, no spring and no sink,
+    /// not wet, holding no waste (`docs/10`), no building.
     pub fn buildable(&self, p: TilePos) -> bool {
         match self.tile(p) {
             Some(t) => {
@@ -1093,6 +1117,7 @@ impl World {
                     && t.spring.is_none()
                     && t.sink.is_none()
                     && t.water < self.data.world.water.wet
+                    && t.waste <= Num::ZERO
                     && !self
                         .machines
                         .values()
@@ -1268,12 +1293,15 @@ impl World {
     }
 
     /// Remove a machine from the world: the one way one leaves it, so
-    /// the sight cache hears of it, and what its tank held goes to the
-    /// ground water (`docs/09`, Pumps, tanks and spouts).
+    /// the sight cache hears of it, what its tank held goes to the
+    /// ground water (`docs/09`, Pumps, tanks and spouts), and a building
+    /// spills the waste in its store onto its tile (`docs/10`, Hauling
+    /// it).
     pub fn remove(&mut self, id: EntityId) -> Option<Machine> {
         let gone = self.machines.remove(&id);
         if let Some(m) = &gone {
             self.ground_water = self.ground_water.saturating_add(u64::from(m.water));
+            self.spill(m.spilling());
             self.sight_changed();
         }
         gone
@@ -1298,6 +1326,16 @@ impl World {
             .filter(|m| m.team == team)
             .fold(0u64, |sum, m| sum.saturating_add(u64::from(m.water)));
         self.ground_water = self.ground_water.saturating_add(held);
+        // And each of its buildings spills its store's waste (`docs/10`).
+        let spills: Vec<Option<(TilePos, Num)>> = self
+            .machines
+            .values()
+            .filter(|m| m.team == team)
+            .map(Machine::spilling)
+            .collect();
+        for spilt in spills {
+            self.spill(spilt);
+        }
         self.machines.retain(|_, m| m.team != team);
         self.sight_changed();
     }

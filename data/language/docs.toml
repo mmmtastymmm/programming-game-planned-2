@@ -180,15 +180,20 @@ doc = """
 Take `kind` ("ore") from the nearest adjacent deposit or depot, as much
 as `pick_rate`, what is there and your free capacity allow.
 
+"waste" is taken from an adjacent building whose store holds some, any
+model's and any team's, lower id first; or, with no such building, from
+a tile that holds some: your own first, then an adjacent one.
+
 Raises ValueError if that comes to nothing."""
 
 [game.drop]
 signature = "drop(kind: str) -> None"
 doc = """
 Put what you carry of `kind` into the adjacent building or site with the
-most room for it. A printer never takes a drop.
+most room for it. A printer never takes a drop, but of "waste", which
+goes into any building with room for it, any team's.
 
-Raises ValueError if nothing adjacent has room."""
+Raises ValueError if nothing adjacent has room, or you carry none."""
 
 [game.dump]
 signature = "dump(kind: str, x: int, y: int) -> None"
@@ -217,7 +222,8 @@ signature = "build(model: str, x: int, y: int) -> None"
 doc = """
 Place a site for `model` ("printer", "depot", "solar", "charger" or
 "pylon") on the adjacent tile
-(x, y), which must be ground with no deposit or building. The site is
+(x, y), which must be ground with no deposit or building, and holding
+no waste. The site is
 finished by dropping its price in ore into it. A building plan on the
 tile is the usual target, and is used up.
 
@@ -331,7 +337,8 @@ Raises ValueError if the tile is not rock."""
 signature = "deconstruct(x: int, y: int) -> None"
 doc = """
 Take down the building or site on the adjacent tile (x, y). Its store
-and any print in progress are lost. Any team's bot may.
+and any print in progress are lost, but for the waste in its store,
+which is spilled on its tile. Any team's bot may.
 
 Raises ValueError if there is nothing there."""
 

@@ -7,7 +7,7 @@ use crate::map::TilePos;
 use crate::records::{list, machine_record, pos_value, sound_record, tile_record};
 use crate::sense;
 use crate::world::{
-    Action, Effect, EntityId, LogEntry, MachineRecord, Model, PickSource, Plan, Slot, World,
+    Action, Effect, EntityId, LogEntry, MachineRecord, Model, PickSource, Plan, Slot, WASTE, World,
 };
 use lang::errors::{ExcClass, Exception};
 use lang::value::{R, Value};
@@ -421,6 +421,9 @@ impl<'a> GameHost<'a> {
             return Err(value_error());
         }
         let here = self.pos();
+        if kind == WASTE {
+            return self.pick_waste();
+        }
         // Adjacent deposits that hold the kind — earth has none (Q65) —
         // ties by lower x then y; then depots by id.
         let mut deposits: Vec<TilePos> = here
@@ -455,6 +458,44 @@ impl<'a> GameHost<'a> {
         self.begin("pick", ticks, Effect::Pick { kind, from }, true)
     }
 
+    /// `pick("waste")` (Q69; `docs/10`, Hauling it): from an adjacent
+    /// building whose store holds some, any model's and any team's, or
+    /// from a tile that holds some, an adjacent one or the bot's own.
+    /// Buildings come before tiles; among buildings the lower id, every
+    /// adjacent one being as near as another; among tiles the bot's own
+    /// first, then by lower x then y.
+    fn pick_waste(&mut self) -> R<HostCall> {
+        let here = self.pos();
+        let building = self
+            .world
+            .machines
+            .values()
+            .filter(|m| m.is_building() && here.is_adjacent(m.pos))
+            .filter(|m| m.store.get(WASTE).copied().unwrap_or(Num::ZERO) > Num::ZERO)
+            .min_by_key(|m| (here.dist2(m.pos), m.id))
+            .map(|m| m.id);
+        let from = match building {
+            Some(id) => PickSource::Store(id),
+            None => {
+                let mut beside = here.neighbours().to_vec();
+                beside.sort_by(|a, b| a.x.cmp(&b.x).then(a.y.cmp(&b.y)));
+                let tile = std::iter::once(here)
+                    .chain(beside)
+                    .find(|p| self.world.tile(*p).is_some_and(|t| t.waste > Num::ZERO));
+                match tile {
+                    Some(p) => PickSource::Tile(p),
+                    None => return Err(value_error()),
+                }
+            }
+        };
+        if self.pick_amount(WASTE, &from) <= Num::ZERO {
+            return Err(value_error());
+        }
+        let ticks = self.model_data().pick_ticks;
+        let kind = WASTE.to_string();
+        self.begin("pick", ticks, Effect::Pick { kind, from }, true)
+    }
+
     /// `min(pick_rate, available, free capacity)` now.
     pub fn pick_amount(&self, kind: &str, from: &PickSource) -> Num {
         let me = self.me();
@@ -474,12 +515,18 @@ impl<'a> GameHost<'a> {
                 .and_then(|t| t.deposit.as_ref())
                 .and_then(|d| d.amount.get(kind).copied())
                 .unwrap_or(Num::ZERO),
-            PickSource::Depot(id) => self
+            PickSource::Depot(id) | PickSource::Store(id) => self
                 .world
                 .machines
                 .get(id)
                 .and_then(|m| m.store.get(kind).copied())
                 .unwrap_or(Num::ZERO),
+            // Waste is the one kind that lies on a tile (`docs/10`).
+            PickSource::Tile(p) => self
+                .world
+                .tile(*p)
+                .filter(|_| kind == WASTE)
+                .map_or(Num::ZERO, |t| t.waste),
         };
         rate.min(available).min(free).max(Num::ZERO)
     }
@@ -495,10 +542,13 @@ impl<'a> GameHost<'a> {
         }
         let here = self.pos();
         // The adjacent building or site with the most free capacity, ties
-        // by lower id; a printer never qualifies.
+        // by lower id; a printer never qualifies, but for waste, which
+        // goes into any building with room for it, any team's (Q69;
+        // `docs/10`, Hauling it).
         let mut best: Option<(Num, EntityId)> = None;
         for m in self.world.machines.values() {
-            if !m.is_building() || m.model == Model::Printer || !here.is_adjacent(m.pos) {
+            let barred = m.model == Model::Printer && kind != WASTE;
+            if !m.is_building() || barred || !here.is_adjacent(m.pos) {
                 continue;
             }
             let free = m
@@ -526,20 +576,33 @@ impl<'a> GameHost<'a> {
     }
 
     /// `dump(kind, x, y)` (Q69; `docs/10`, Hauling it): a bot puts its
-    /// whole load of `kind` on a tile.
-    ///
-    /// PLACEHOLDER (T52): the builtin is registered, priced and
-    /// documented, and does nothing. Three arguments from a bot are the
-    /// `ValueError` the rule gives a load of none or a tile that will
-    /// not take it, whatever they are; any other count is the
-    /// `TypeError` its signature gives. T52 replaces this body with the
-    /// rule, and begins the action over `dump_ticks`.
+    /// whole load of `kind` on a tile, adjacent or its own, that is
+    /// `ground` with no building and no site on it. `waste` is the one
+    /// kind that may be dumped. A load of none or a tile that will not
+    /// take it is a `ValueError` before it begins; the waste lands when
+    /// the action completes, `dump_ticks` on.
     fn action_dump(&mut self, args: &[Value]) -> R<HostCall> {
         self.require_bot()?;
-        let [_kind, _x, _y] = args else {
+        let [kind, x, y] = args else {
             return Err(type_error());
         };
-        Err(value_error())
+        let kind = str_arg(kind)?;
+        let at = TilePos::new(coord(x)?, coord(y)?);
+        if kind != WASTE {
+            return Err(value_error());
+        }
+        let here = self.pos();
+        if at != here && !here.is_adjacent(at) {
+            return Err(value_error());
+        }
+        if !self.world.takes_waste(at) {
+            return Err(value_error());
+        }
+        if self.me().load.get(&kind).copied().unwrap_or(Num::ZERO) <= Num::ZERO {
+            return Err(value_error());
+        }
+        let ticks = self.model_data().dump_ticks;
+        self.begin("dump", ticks, Effect::Dump { kind, at }, false)
     }
 
     /// `build` on a given tile: the checks shared with `build_nearest`.
@@ -557,6 +620,11 @@ impl<'a> GameHost<'a> {
             return Err(value_error());
         };
         if tile.terrain != crate::map::Terrain::Ground || tile.deposit.is_some() {
+            return Err(value_error());
+        }
+        // Nothing is built on a tile that holds waste (`docs/10`, Waste
+        // on the ground), until it is cleared.
+        if tile.waste > Num::ZERO {
             return Err(value_error());
         }
         let standing = self
