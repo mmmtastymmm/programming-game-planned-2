@@ -295,11 +295,19 @@ impl Sim {
             self.world.power_step(team, &roster.machines);
             self.print_step(team, roster);
         }
-        // 7. Regrowth, then the network step, team by team, then the
-        // water step (`docs/09`). The rosters of step 6 still stand:
-        // nothing since has added or removed a machine.
+        // 7. Regrowth, then the waste step, team by team (`docs/10`),
+        // then the network step, team by team, then the water step
+        // (`docs/09`). The rosters of step 6 still stand: nothing since
+        // has added or removed a machine.
         self.regrow();
         let teams: Vec<TeamId> = self.world.teams.keys().copied().collect();
+        for team in &teams {
+            if self.world.teams[team].out {
+                continue;
+            }
+            let roster = rosters.get(team).unwrap_or(&none);
+            self.world.waste_step(*team, &roster.machines);
+        }
         for team in teams {
             if self.world.teams[&team].out {
                 continue;
@@ -1144,6 +1152,9 @@ impl Sim {
                 if mem.pipes != tile.pipes {
                     mem.pipes.clone_from(&tile.pipes);
                 }
+                // The waste lying on it and the dirt in its water (Q69).
+                mem.waste = tile.waste;
+                mem.dirt = tile.dirt;
                 let building = buildings.get(&p);
                 if mem.building.as_ref() != building {
                     mem.building = building.cloned();
@@ -1254,6 +1265,9 @@ impl Sim {
                     write_opt_str(&mut h, m.overlay.as_deref());
                     write_teams(&mut h, &m.wires);
                     write_teams(&mut h, &m.pipes);
+                    // Its waste and its water's dirt, as last seen (Q69).
+                    h.write_bytes(&m.waste.raw().to_le_bytes());
+                    h.write_u32(m.dirt);
                     match &m.building {
                         None => h.write_u8(0),
                         Some(b) => {
@@ -1276,6 +1290,10 @@ impl Sim {
             write_opt_str(&mut h, t.overlay.as_deref());
             write_teams(&mut h, &t.wires);
             write_teams(&mut h, &t.pipes);
+            // The waste lying on it, and the dirt in its water, in
+            // grains (Q69; `docs/10`).
+            h.write_bytes(&t.waste.raw().to_le_bytes());
+            h.write_u32(t.dirt);
         }
         // The ground water (Q65; `docs/09`).
         h.write_u64(w.ground_water);
@@ -1451,6 +1469,15 @@ fn write_record(h: &mut Fnv1a, r: &MachineRecord) {
             h.write_str(dir.name());
         }
     }
+    // Waste (Q69; `docs/10`): a building's `clogged` and `fouled`, and
+    // the grains of dirt in its tank's water.
+    for flag in [r.clogged, r.fouled] {
+        match flag {
+            None => h.write_u8(0),
+            Some(b) => h.write_u8(u8::from(b).saturating_add(1)),
+        }
+    }
+    h.write_u32(r.dirt);
 }
 
 /// Load a bundle from the log's files (`docs/01`, The bundle).

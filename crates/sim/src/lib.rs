@@ -9,8 +9,8 @@
 //! terrain, [`world`] the state, [`sense`] line of sight and vision,
 //! [`moving`] pace, falls and bonks,
 //! [`power`] grids and the power step, [`water`] the water on the
-//! ground, [`network`] the water buildings pipe, [`records`] what
-//! programs read,
+//! ground, [`network`] the water buildings pipe, [`waste`] the waste
+//! buildings make, [`records`] what programs read,
 //! [`host`] the game builtins as the
 //! language's host, [`tick`] the nine steps and the state hash,
 //! [`snapshot`] what the renderer reads, [`script`] scripted teams,
@@ -33,6 +33,7 @@ pub mod script;
 pub mod sense;
 pub mod snapshot;
 pub mod tick;
+pub mod waste;
 pub mod water;
 pub mod world;
 

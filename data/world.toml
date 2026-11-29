@@ -47,6 +47,19 @@ passes = 4
 flood_damage = "0.2"
 cushion = "0.5"
 
+[waste]
+# waste and the dirt it makes of water (Q69, docs/10). Dirt is waste
+# dissolved in water, counted in grains, grains of them to one unit of
+# waste: how finely it is counted, and the sim refuses it at zero. A bot
+# standing on a tile that holds waste loses damage health a tick, and a
+# building whose water came to it dirty loses fouled_damage. The dirt on
+# a tile, and in a tank, breaks down by decay grains a tick. Placeholders
+# until the game is played
+grains = 1000
+damage = "0.2"
+fouled_damage = "0.1"
+decay = 2
+
 [deposit.ore]
 # a map may set a deposit's cap and regrowth per tile up to these
 max_cap = 1000

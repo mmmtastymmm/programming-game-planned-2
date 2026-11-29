@@ -302,12 +302,20 @@ fn body_lift(model: Model) -> f32 {
     match model {
         Model::Bot => BOT_HALF,
         Model::Printer => 0.25,
-        Model::Depot => 0.15,
+        // A landfill and a composter are depots until T54 draws them.
+        Model::Depot | Model::Landfill | Model::Composter => 0.15,
         // Each stands on its tile's slab, none of it sunk in it, so a
-        // panel's low foot and a plan's small ghost still show.
-        Model::Solar | Model::Charger | Model::Pylon | Model::Pump | Model::Tank | Model::Spout => {
-            SLAB_HALF + body_half(model).y
-        }
+        // panel's low foot and a plan's small ghost still show. An
+        // incinerator is a charger, and a purifier a pump, until T54
+        // draws them.
+        Model::Solar
+        | Model::Charger
+        | Model::Pylon
+        | Model::Pump
+        | Model::Tank
+        | Model::Spout
+        | Model::Incinerator
+        | Model::Purifier => SLAB_HALF + body_half(model).y,
         // Its body is its trough, up on its legs (Q67).
         Model::Aqueduct => SLAB_HALF + AQUEDUCT_LEGS + AQUEDUCT_DECK.y,
         Model::Site => 0.35,
@@ -319,13 +327,14 @@ fn bar_height(model: Model) -> f32 {
     match model {
         Model::Bot => 0.85,
         Model::Printer => 0.75,
-        Model::Depot => 0.6,
+        // Q69's four ride where their stand-ins do until T54 draws them.
+        Model::Depot | Model::Landfill | Model::Composter => 0.6,
         Model::Solar => 0.7,
-        Model::Charger => 0.65,
+        Model::Charger | Model::Incinerator => 0.65,
         Model::Pylon => 0.8,
         // Q67: over the pump's handle, the tank's lid, the spout's lamp
         // and the aqueduct's trough.
-        Model::Pump => 0.85,
+        Model::Pump | Model::Purifier => 0.85,
         Model::Tank => 0.75,
         Model::Spout => 0.65,
         Model::Aqueduct => 0.5,
@@ -805,17 +814,26 @@ fn spawn_plans(
             Model::Site => (palette.site_cube.clone(), palette.site_mat.clone()),
             Model::Printer => (palette.printer_box.clone(), palette.printer_mat.clone()),
             Model::Solar => (palette.panel_plate.clone(), palette.panel_mat.clone()),
-            Model::Charger => (palette.charger_block.clone(), palette.neutral_mat.clone()),
+            // Q69's four ghost as their stand-ins until T54 draws them:
+            // an incinerator as a charger, a purifier as a pump, and a
+            // landfill and a composter as the crate below.
+            Model::Charger | Model::Incinerator => {
+                (palette.charger_block.clone(), palette.neutral_mat.clone())
+            }
             Model::Pylon => (palette.pylon_mast.clone(), palette.neutral_mat.clone()),
             // Q67's four, each as its own body: the pump's drum, the
             // tank's, the spout's post and the aqueduct's arch.
-            Model::Pump => (palette.pump_drum.clone(), palette.neutral_mat.clone()),
+            Model::Pump | Model::Purifier => {
+                (palette.pump_drum.clone(), palette.neutral_mat.clone())
+            }
             // In the neutral body, and not the drum's own dark one, which
             // see-through reads as a shadow on the tile.
             Model::Tank => (palette.tank_drum.clone(), palette.neutral_mat.clone()),
             Model::Spout => (palette.spout_post.clone(), palette.neutral_mat.clone()),
             Model::Aqueduct => (palette.aqueduct_arch.clone(), palette.neutral_mat.clone()),
-            Model::Depot | Model::Bot => (palette.crate_box.clone(), palette.crate_mat.clone()),
+            Model::Depot | Model::Landfill | Model::Composter | Model::Bot => {
+                (palette.crate_box.clone(), palette.crate_mat.clone())
+            }
         };
         let (mat, scale) = match plan {
             Plan::Set(_) => (palette.ghost(materials, &live), PLAN_SCALE),
@@ -1466,19 +1484,24 @@ fn body_mat(
             palette.printer_lights.clone(),
             0.5,
         ),
-        Model::Depot => (
+        // A landfill and a composter wear the depot's art until T54
+        // draws them.
+        Model::Depot | Model::Landfill | Model::Composter => (
             "depot".to_string(),
             palette.crate_texture.clone(),
             palette.crate_lights.clone(),
             0.9,
         ),
-        // A neutral body; its team is its lamp (Q62, Q67).
+        // A neutral body; its team is its lamp (Q62, Q67). An incinerator
+        // and a purifier too, until T54 draws them.
         Model::Solar
         | Model::Charger
         | Model::Pylon
         | Model::Pump
         | Model::Spout
-        | Model::Aqueduct => return palette.neutral_mat.clone(),
+        | Model::Aqueduct
+        | Model::Incinerator
+        | Model::Purifier => return palette.neutral_mat.clone(),
         // A tank's drum is dark, so that its fill shows against it.
         Model::Tank => return palette.tank_mat.clone(),
         Model::Site => return palette.site_mat.clone(),
@@ -1741,15 +1764,16 @@ fn spawn_machine(
     let mesh = match model {
         Model::Bot => palette.bot_cube.clone(),
         Model::Printer => palette.printer_box.clone(),
-        Model::Depot => palette.crate_box.clone(),
+        // Q69's four each take the nearest body until T54 draws them.
+        Model::Depot | Model::Landfill | Model::Composter => palette.crate_box.clone(),
         // Q62: a panel's foot under its plate, a charger's block, a
         // pylon's mast.
         Model::Solar => palette.panel_foot.clone(),
-        Model::Charger => palette.charger_block.clone(),
+        Model::Charger | Model::Incinerator => palette.charger_block.clone(),
         Model::Pylon => palette.pylon_mast.clone(),
         // Q67: a pump's low drum, a tank's tall one, a spout's post and
         // an aqueduct's arch.
-        Model::Pump => palette.pump_drum.clone(),
+        Model::Pump | Model::Purifier => palette.pump_drum.clone(),
         Model::Tank => palette.tank_drum.clone(),
         Model::Spout => palette.spout_post.clone(),
         Model::Aqueduct => palette.aqueduct_arch.clone(),
@@ -1861,7 +1885,8 @@ fn spawn_machine(
                     // A lamp at its head, where its lines run.
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, PYLON_LAMP, 0.0));
                 }
-                Model::Pump => {
+                // A purifier is a pump until T54 draws it.
+                Model::Pump | Model::Purifier => {
                     // A low drum with a riser of water standing on it,
                     // a handle across the riser's head and a lamp on
                     // the handle (Q67).
@@ -1977,7 +2002,14 @@ fn spawn_machine(
                         Vec3::new(0.0, AQUEDUCT_LAMP - 0.05, 0.0),
                     );
                 }
-                Model::Depot | Model::Site => {}
+                // An incinerator is a charger's block with its lamp and
+                // no gauge, having no battery, until T54 draws it.
+                Model::Incinerator => {
+                    spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, 0.25, 0.0));
+                }
+                // A landfill and a composter are depots until T54 draws
+                // them.
+                Model::Depot | Model::Landfill | Model::Composter | Model::Site => {}
             }
             // A site's team is its outline (Q43): the body's own mesh, a
             // little larger. Every other machine's is its lights (Q45, Q47).
@@ -2808,6 +2840,8 @@ mod tests {
             overlay: None,
             wires: BTreeSet::new(),
             pipes: BTreeSet::new(),
+            waste: lang::Num::ZERO,
+            dirt: 0,
             building: None,
         }
     }

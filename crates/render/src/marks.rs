@@ -384,6 +384,11 @@ mod tests {
                 Some("tank".into()),
                 Some("spout".into()),
                 Some("aqueduct".into()),
+                // Q69's four.
+                Some("landfill".into()),
+                Some("composter".into()),
+                Some("incinerator".into()),
+                Some("purifier".into()),
                 None
             ]
         );
@@ -535,17 +540,17 @@ mod tests {
             Some(paint_red.clone())
         );
         assert_eq!(r.pick(PlanKind::Paint, 1, &paint_red), Some(Tool::Select));
-        // The building row holds Q67's four now, so its clear is its
-        // tenth entry, past what a digit reaches: a click arms it, and
-        // a second click disarms it.
+        // The building row holds Q67's four and Q69's four now, so its
+        // clear is its fourteenth entry, past what a digit reaches: a
+        // click arms it, and a second click disarms it.
         let clear = Tool::Mark(PlanKind::Building, None);
         assert_eq!(
-            r.pick(PlanKind::Building, 10, &paint_red),
+            r.pick(PlanKind::Building, 14, &paint_red),
             Some(clear.clone()),
             "the last entry is clear"
         );
-        assert_eq!(r.pick(PlanKind::Building, 10, &clear), Some(Tool::Select));
-        assert_eq!(r.pick(PlanKind::Building, 11, &Tool::Select), None);
+        assert_eq!(r.pick(PlanKind::Building, 14, &clear), Some(Tool::Select));
+        assert_eq!(r.pick(PlanKind::Building, 15, &Tool::Select), None);
         assert_eq!(r.pick(PlanKind::Paint, 0, &Tool::Select), None);
     }
 

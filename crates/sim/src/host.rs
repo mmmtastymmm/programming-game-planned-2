@@ -15,7 +15,7 @@ use lang::{Host, HostCall, Interrupt, Num, Program};
 
 /// Every game builtin (`docs/02`), each with a row in the `[game]` cost
 /// table and a charge cost in `[power.cost]` (`docs/08`).
-pub const BUILTINS: [&str; 37] = [
+pub const BUILTINS: [&str; 38] = [
     "see",
     "hear",
     "tile",
@@ -53,6 +53,7 @@ pub const BUILTINS: [&str; 37] = [
     "rename",
     "set_color",
     "pour",
+    "dump",
 ];
 
 /// One machine's view of the world for one slice.
@@ -522,6 +523,23 @@ impl<'a> GameHost<'a> {
         }
         let ticks = self.model_data().drop_ticks;
         self.begin("drop", ticks, Effect::Drop { kind, into }, true)
+    }
+
+    /// `dump(kind, x, y)` (Q69; `docs/10`, Hauling it): a bot puts its
+    /// whole load of `kind` on a tile.
+    ///
+    /// PLACEHOLDER (T52): the builtin is registered, priced and
+    /// documented, and does nothing. Three arguments from a bot are the
+    /// `ValueError` the rule gives a load of none or a tile that will
+    /// not take it, whatever they are; any other count is the
+    /// `TypeError` its signature gives. T52 replaces this body with the
+    /// rule, and begins the action over `dump_ticks`.
+    fn action_dump(&mut self, args: &[Value]) -> R<HostCall> {
+        self.require_bot()?;
+        let [_kind, _x, _y] = args else {
+            return Err(type_error());
+        };
+        Err(value_error())
     }
 
     /// `build` on a given tile: the checks shared with `build_nearest`.
@@ -1207,6 +1225,7 @@ impl<'a> GameHost<'a> {
             "move_to" => self.action_move_to(&args),
             "pick" => self.action_pick(&args),
             "drop" => self.action_drop(&args),
+            "dump" => self.action_dump(&args),
             "build" => self.action_build(&args),
             "build_nearest" => self.action_build_nearest(&args),
             "paint" => self.action_paint(&args, Slot::Paint, true),

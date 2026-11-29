@@ -107,6 +107,18 @@ pub struct ModelData {
     pub pipe_cost: BTreeMap<String, Num>,
     pub pipe_ticks: u64,
     pub unpipe_ticks: u64,
+    /// Waste (`docs/10`; Q69), zero where a row says nothing. The ticks
+    /// a bot's `dump` takes. The waste a building makes a tick whatever
+    /// it is doing, and a printer more while it prints. The waste a
+    /// composter destroys a tick, and an incinerator burns.
+    pub dump_ticks: u64,
+    pub waste_rate: Num,
+    pub print_waste: Num,
+    pub compost_rate: Num,
+    pub burn_rate: Num,
+    /// The most water a purifier passes a tick: written in levels and
+    /// kept in whole parts, as `pump_rate` is.
+    pub purify_rate: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +168,7 @@ pub struct WorldData {
     pub terrain: BTreeMap<String, TerrainData>,
     pub height: HeightData,
     pub water: WaterData,
+    pub waste: WasteData,
     /// Per resource kind: the largest cap and regrowth a map may set.
     pub deposit_max: BTreeMap<String, (Num, Num)>,
     pub overlays: Vec<String>,
@@ -195,6 +208,20 @@ pub struct WaterData {
     /// A bot that falls onto a tile holding this many parts or more
     /// takes no harm from the fall (`docs/03`, Moving).
     pub cushion: u32,
+}
+
+/// `[waste]` (`docs/10`, Data; Q69): how dirt is counted, what waste and
+/// dirty water cost a machine, and how fast dirt breaks down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WasteData {
+    /// Grains of dirt to one unit of waste; never zero.
+    pub grains: u32,
+    /// The health a bot standing on a tile that holds waste loses a tick.
+    pub damage: Num,
+    /// The health a fouled building loses a tick.
+    pub fouled_damage: Num,
+    /// The grains of dirt a tile's water, and a tank's, loses a tick.
+    pub decay: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,11 +443,17 @@ impl MachinesData {
                     "pipe_cost" => d.pipe_cost = num_map(FILE, &key(k), v)?,
                     "pipe_ticks" => d.pipe_ticks = uint(FILE, &key(k), v)?,
                     "unpipe_ticks" => d.unpipe_ticks = uint(FILE, &key(k), v)?,
+                    "dump_ticks" => d.dump_ticks = uint(FILE, &key(k), v)?,
+                    "waste_rate" => d.waste_rate = num(FILE, &key(k), v)?,
+                    "print_waste" => d.print_waste = num(FILE, &key(k), v)?,
+                    "compost_rate" => d.compost_rate = num(FILE, &key(k), v)?,
+                    "burn_rate" => d.burn_rate = num(FILE, &key(k), v)?,
+                    "purify_rate" => d.purify_rate = levels(&key(k), v)?,
                     other => {
                         return Err(err(
                             FILE,
                             format!(
-                                "`model.{name}.{other}` is not a field docs/02, docs/08 or docs/09 names"
+                                "`model.{name}.{other}` is not a field docs/02, docs/08, docs/09 or docs/10 names"
                             ),
                         ));
                     }
@@ -429,8 +462,21 @@ impl MachinesData {
             models.insert(name.clone(), d);
         }
         for required in [
-            "bot", "printer", "depot", "solar", "charger", "pylon", "pump", "tank", "spout",
-            "aqueduct", "site",
+            "bot",
+            "printer",
+            "depot",
+            "solar",
+            "charger",
+            "pylon",
+            "pump",
+            "tank",
+            "spout",
+            "aqueduct",
+            "landfill",
+            "composter",
+            "incinerator",
+            "purifier",
+            "site",
         ] {
             if !models.contains_key(required) {
                 return Err(err(FILE, format!("no `model.{required}`")));
@@ -500,6 +546,11 @@ impl MachinesData {
                 ("drain", m.drain),
                 ("print_drain", m.print_drain),
                 ("recharge_rate", m.recharge_rate),
+                // Waste (`docs/10`): a rate is zero or more.
+                ("waste_rate", m.waste_rate),
+                ("print_waste", m.print_waste),
+                ("compost_rate", m.compost_rate),
+                ("burn_rate", m.burn_rate),
             ] {
                 if v < Num::ZERO {
                     return Err(err(FILE, format!("`model.{name}.{field}` is negative")));
@@ -710,6 +761,34 @@ impl WorldData {
         if water.wet > water.wade {
             return Err(err(FILE, "`water.wet` is above `water.wade`"));
         }
+        // `[waste]` (`docs/10`, Data): `grains` and `decay` whole
+        // numbers of grains, the two damages nums.
+        let waste_t = get(FILE, &t, "waste")?
+            .as_table()
+            .ok_or_else(|| err(FILE, "`waste` is not a table"))?;
+        let grains = |key: &str| -> D<u32> {
+            let name = format!("waste.{key}");
+            let v = uint(FILE, &name, get(FILE, waste_t, key)?)?;
+            u32::try_from(v).map_err(|_| err(FILE, format!("`{name}` is too large")))
+        };
+        let harm = |key: &str| -> D<Num> {
+            let name = format!("waste.{key}");
+            let v = num(FILE, &name, get(FILE, waste_t, key)?)?;
+            if v < Num::ZERO {
+                return Err(err(FILE, format!("`{name}` is negative")));
+            }
+            Ok(v)
+        };
+        let waste = WasteData {
+            grains: grains("grains")?,
+            damage: harm("damage")?,
+            fouled_damage: harm("fouled_damage")?,
+            decay: grains("decay")?,
+        };
+        // A unit of waste of no grains is no unit (`docs/10`, Data).
+        if waste.grains == 0 {
+            return Err(err(FILE, "`waste.grains` is zero"));
+        }
         let dep_t = get(FILE, &t, "deposit")?
             .as_table()
             .ok_or_else(|| err(FILE, "`deposit` is not a table"))?;
@@ -740,6 +819,7 @@ impl WorldData {
             terrain,
             height,
             water,
+            waste,
             deposit_max,
             overlays,
             speed_steps,
@@ -769,7 +849,7 @@ mod tests {
     #[test]
     fn the_shipped_tables_load() {
         let d = Data::load().expect("data");
-        assert_eq!(d.machines.kinds, ["ore", "earth"]);
+        assert_eq!(d.machines.kinds, ["ore", "earth", "waste"]);
         assert_eq!(d.machines.colors[0], "red");
         assert_eq!(d.model("bot").move_ticks, 2);
         assert_eq!(d.model("bot").pace_max, 2);
@@ -883,6 +963,53 @@ mod tests {
         // Nothing holds the well up: a printer may be left to its network.
         let d = swap("well = \"0.01\"", "well = 0").expect("no well");
         assert_eq!(d.models["printer"].well, 0);
+    }
+
+    /// Q69 (`docs/10`, Data): the waste tables as shipped, a model's
+    /// waste zero where its row says nothing, and `grains` refused at
+    /// zero.
+    #[test]
+    fn the_waste_tables_load_and_grains_is_never_zero() {
+        let d = Data::load().expect("data");
+        let n = |s: &str| Num::parse_literal(s).unwrap();
+        let w = d.world.waste;
+        assert_eq!((w.grains, w.decay), (1000, 2));
+        assert_eq!((w.damage, w.fouled_damage), (n("0.2"), n("0.1")));
+        let bot = d.model("bot");
+        assert_eq!(bot.dump_ticks, 2);
+        assert_eq!(
+            (bot.capacity["waste"], bot.pick_rate["waste"]),
+            (n("4"), n("4"))
+        );
+        let printer = d.model("printer");
+        assert_eq!(printer.print_waste, n("0.02"));
+        assert_eq!(printer.waste_rate, Num::ZERO);
+        assert_eq!(printer.store["waste"], n("10"));
+        assert_eq!(d.model("landfill").store["waste"], n("500"));
+        assert_eq!(d.model("composter").compost_rate, n("0.05"));
+        assert_eq!(d.model("incinerator").burn_rate, n("0.1"));
+        assert_eq!(d.model("incinerator").generation, n("4"));
+        let purifier = d.model("purifier");
+        assert_eq!((purifier.purify_rate, purifier.tank), (50, 1000));
+        assert_eq!(purifier.drain, Num::ONE);
+        assert!(!d.model("depot").store.contains_key("waste"));
+        let swap = |from: &str, to: &str| {
+            assert!(
+                WORLD_TOML.contains(from),
+                "the shipped table lacks {from:?}"
+            );
+            WorldData::parse(&WORLD_TOML.replace(from, to))
+                .expect_err(to)
+                .message
+        };
+        assert!(swap("grains = 1000", "grains = 0").contains("waste.grains"));
+        assert!(swap("fouled_damage = \"0.1\"", "fouled_damage = -1").contains("negative"));
+        assert!(swap("decay = 2", "decay = -2").contains("waste.decay"));
+        let e = MachinesData::parse(
+            &MACHINES_TOML.replace("compost_rate = \"0.05\"", "compost_rate = -1"),
+        )
+        .expect_err("negative");
+        assert!(e.message.contains("compost_rate"), "{e}");
     }
 
     #[test]
