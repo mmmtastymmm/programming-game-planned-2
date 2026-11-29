@@ -158,3 +158,6 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   machine: the resource `waste`; the models `landfill`, `composter`,
   `incinerator` and `purifier`; the attributes `clogged`, `fouled` and
   `dirt`; the action `dump`; and what `pick` and `drop` do with waste.
+- **Buildings foul the air (Q70).** The ruling is [11-air](../11-air.md)'s.
+  This doc carries what it adds to a machine: the attribute `burning`,
+  and `smog` on a tile's record.

@@ -85,7 +85,11 @@ from seeing what Q65's line of sight hid, amends Q65, and is `03`'s. Q69
 or dump, and that turns water dirty — was opened and answered in one
 commit, amends Q22, Q42, Q62, Q65 and Q67, and is
 [10-waste](10-waste.md)'s, with entries in `02`, `03`, `06`, `07`, `08`
-and `09`. The
+and `09`. Q70 — smog that buildings make, that spreads and thins and
+hurts a bot, and views of the map, of which smog is one — was opened
+and answered in one commit, amends Q21, Q37, Q62 and Q69, and is
+[11-air](11-air.md)'s and `07`'s, with entries in `02`, `03`, `06`,
+`08` and `10`. The
 rulings of Q7, Q9, Q21,
 Q22, Q23, Q24, Q25, Q30, Q42, Q43, Q62 and Q65 are
 [02-machines](02-machines.md)'s Decided entries, `docs/03` cites Q21 and

@@ -115,6 +115,10 @@ pass.
   composter or an incinerator or dump it, waste on the ground, dirty
   water, and a purifier) is its Decided entry, and it is not repeated
   here.
+- **The air's ruling lives in [11-air](11-air.md)** — Q70 (smog that
+  buildings make, that spreads to the tiles beside it and thins, and
+  that hurts a bot standing in it) is its Decided entry, and it is not
+  repeated here; the map's views, of which smog is one, are `07`'s.
 - **The architecture's rulings live in [06-architecture](06-architecture.md)**
   — Q6 (the speed), Q10 with Q26, Q27 and Q28 (the command log and marks),
   Q12 (scheduling), Q15 (the renderer), Q32 (the paused driver) and Q55
@@ -156,6 +160,7 @@ inserted without renumbering:
 | `08` | Power — batteries and charge, a bot's low power, grids and how they are served, dark buildings, pylons and wire | — |
 | `09` | Water — what stands on the ground and how it flows, springs, sinks and the ground water, wading and flooding, and the water network: pumps, tanks, spouts, pipes and aqueducts | — |
 | `10` | Waste — the resource, a clogged building, hauling and dumping, waste on the ground, dirty water on the map and in a network, and the landfill, composter, incinerator and purifier | — |
+| `11` | Air — smog: what makes it, how it spreads and thins, and what it does to a bot | — |
 
 Each becomes a doorway plus a parts directory only when it outgrows one file
 (CLAUDE.md, *Splitting a doc*).

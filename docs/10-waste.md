@@ -205,7 +205,8 @@ Each is built by a bot from a site (`02`).
   as any building's does; one that holds less burns nothing and
   generates nothing that tick. It burns whether or not its grid has a
   use for the power, and a flooded one burns nothing. It has a
-  deployment and a program.
+  deployment and a program. In a tick it burns it makes smog (Q70;
+  `11`), which is the price of this way of being rid of waste.
 - **A purifier** passes water one way and cleans it. It has a
   deployment and a program, a small tank, and the attribute `pouring`,
   which its program sets with `pour(dir)` as a spout's does (`09`) and

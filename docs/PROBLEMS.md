@@ -32,7 +32,7 @@ on every CI run. Do not hand-edit half of it, and do not restate it anywhere
 else; other docs cite entries and their relationships, never totals. There is one
 status block and it is rewritten in place: `git log -p` is the history.
 
-**Status 2026-11-29: 13 opened, 12 fixed — 1 open.**
+**Status 2026-11-29: 14 opened, 12 fixed — 2 open.**
 
 ## Open
 
@@ -51,3 +51,14 @@ conversion and never rechecked against deconstruction once Q42 made it the
 way to take a printer down. The user deferred retuning them to
 playtesting; this entry holds the arithmetic until then, and closes with
 the commit that changes the numbers or the rule.
+
+**P14 — The code lags Q70: no smog, and no views of the map**
+
+Q70 ruled that buildings make smog, which spreads, thins and hurts a
+bot, and that the map has views, of which smog is one; `11` and `07`,
+with `02`, `03`, `06`, `08` and `10`, state it as current. None of it
+is built. The sim has no `smog` on a tile, no `smog_rate`, no smog step
+and no `burning`; the data has none of the rows; the renderer has no
+view but the plain map; and the starter library knows nothing of smog.
+The work is [T56](TASKS.md), [T57](TASKS.md) and [T58](TASKS.md), and
+this entry closes with the commit that finishes the last of them.
