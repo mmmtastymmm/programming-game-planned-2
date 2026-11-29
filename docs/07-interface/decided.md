@@ -23,11 +23,15 @@
   with a docstring and type annotations (`01`, Q56) on every function —
   `geo` (positions, directions, distances), `sense` (tiles, machines and
   ore the team knows of), `act` (actions that return `True` or `False`
-  instead of raising), `nav` (`go_to` and `approach`, which search for a
-  route when `move_to` is boxed in or pacing), `share` (splitting a list
+  instead of raising), `nav` (`go_to` and `approach`, which step only
+  where a step is allowed, search for a way round rock, a cliff or deep
+  water, walk a stride at a time so a bot keeps its pace, and get a
+  flooded bot out, Q65), `share` (splitting a list
   of jobs between bots by rank) and `jobs` (the starter bot's build,
-  paint, wire, recharge and patrol steps — the wire step, carrying out the
-  team's wire plans, and the recharge step, taking a bot low on charge to
+  paint, wire, pipe, ground, recharge and patrol steps — the wire step
+  and the pipe step (Q67), carrying out the team's wire and pipe plans,
+  the ground step (Q65), carrying out its ground plans, and the
+  recharge step, taking a bot low on charge to
   the nearest powered building that holds some, which the starter's
   `interrupts/on_low_power.py` calls, as Q62 and Q63 added). `robots/bot.py` imports `jobs` and is the loop
   alone. The player may read, edit, replace or delete any of it; none of

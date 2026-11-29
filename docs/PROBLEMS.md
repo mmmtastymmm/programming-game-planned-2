@@ -32,7 +32,7 @@ on every CI run. Do not hand-edit half of it, and do not restate it anywhere
 else; other docs cite entries and their relationships, never totals. There is one
 status block and it is rewritten in place: `git log -p` is the history.
 
-**Status 2026-11-28: 12 opened, 9 fixed — 3 open.**
+**Status 2026-11-29: 12 opened, 11 fixed — 1 open.**
 
 ## Open
 
@@ -51,34 +51,3 @@ conversion and never rechecked against deconstruction once Q42 made it the
 way to take a printer down. The user deferred retuning them to
 playtesting; this entry holds the arithmetic until then, and closes with
 the commit that changes the numbers or the rule.
-
-**P11 — The code lags Q65: no height, no digging, and water that is still terrain**
-
-Q65 ruled that every tile has a height bots change, and that water is a
-conserved volume standing on the ground; `02`, `03`, `06`, `07`, `08` and
-`09` state it as current. The sim has all of it: heights, digging,
-pace, falls and bonks
-([T43](history/tasks-completed/task-completed-0043.md)), sight over
-height ([T44](history/tasks-completed/task-completed-0044.md)) and all
-of `09`'s water on the ground
-([T45](history/tasks-completed/task-completed-0045.md)). The renderer
-draws all of it
-([T46](history/tasks-completed/task-completed-0046.md)). What is not
-built is the content: the first map is flat and dry, and the starter's
-navigation knows nothing of steps, drops or pace. The work is
-[T47](TASKS.md), and this entry closes with the commit that finishes
-it.
-
-**P12 — The code lags Q67: no water network**
-
-Q67 ruled that a team's buildings pipe water — networks served oldest
-first, dry buildings, pumps, tanks, spouts, pipes and aqueducts — and
-`09`, with `02`, `03`, `06`, `07` and `08`, states it as current. The
-sim has all of it
-([T48](history/tasks-completed/task-completed-0048.md)). The renderer
-does not: the four models are drawn as stand-ins, no pipe is drawn,
-there is no pipe tool, no dry mark and nothing of a network in the
-inspector. And the starter library has no program for a pump, a tank
-or a spout and lays no pipe. The work is [T49](TASKS.md) and
-[T50](TASKS.md), and this entry closes with the commit that finishes
-the last of them.
