@@ -71,6 +71,8 @@ pub fn levels(amount: u64, parts: u32) -> String {
 /// its `water` against its model's `tank`, where it has one, in levels; a
 /// building's `watered` and `network`; and a spout's `pouring`. Nothing
 /// for a bot, which carries no water, nor for a site but what it holds.
+/// A purifier's `pouring` is the way it passes water and pours none on
+/// the ground (`docs/10`): [`crate::waste::machine_lines`] says it.
 pub fn machine_lines(r: &MachineRecord, tank: Option<u32>, parts: u32) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(tank) = tank {
@@ -90,7 +92,9 @@ pub fn machine_lines(r: &MachineRecord, tank: Option<u32>, parts: u32) -> Vec<St
         let state = if watered { "watered" } else { "dry" };
         out.push(format!("{state} · {network}"));
     }
-    if let Some(pouring) = r.pouring {
+    if let Some(pouring) = r.pouring
+        && r.model != Model::Purifier
+    {
         out.push(match pouring {
             Some(dir) => format!("pouring {}", dir.name()),
             None => "not pouring".to_string(),
@@ -288,6 +292,14 @@ mod tests {
         );
         spout.pouring = Some(None);
         assert_eq!(machine_lines(&spout, None, 1000)[1], "not pouring");
+        // A purifier pours nothing: which way it passes water is waste's
+        // line to say.
+        let mut purifier = spout.clone();
+        (purifier.model, purifier.pouring) = (Model::Purifier, Some(Some(Dir::E)));
+        assert_eq!(
+            machine_lines(&purifier, Some(1000), 1000),
+            ["water 0 / 1", "watered · no network"]
+        );
         // A site holds no water and its `watered` does not matter; a bot
         // has neither attribute.
         let mut site = depot.clone();

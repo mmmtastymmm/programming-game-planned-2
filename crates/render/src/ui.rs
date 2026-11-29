@@ -15,6 +15,7 @@ use crate::outlines::TeamColors;
 use crate::palette::{Frame, Interface, paint_color};
 use crate::power;
 use crate::view::{self, Entities};
+use crate::waste;
 use crate::water;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
@@ -438,13 +439,14 @@ fn tools(ui: &mut egui::Ui, driver: &mut DriverResource, state: &mut ViewState, 
         ui.small("the mark tools rest while the map shows a fork");
         ui.small("show the match in the banner brings them back");
     }
-    // The strip (Q37, Q62, Q67): a row per kind from data, each ending
-    // in clear; `B`/`P`/`O`/`C`/`T`/`G` pick the row the digits index.
-    // A digit reaches a row's first nine entries, which carry it; a click
-    // arms any, and is the only way to one past the ninth. Each row's
-    // head stands in a column of its own, so a row too long for the
-    // window — the building row, with ten entries — wraps under its own
-    // first entry and is not taken for the next row.
+    // The strip (Q37, Q62, Q67, Q69): a row per kind from data, each
+    // ending in clear; `B`/`P`/`O`/`C`/`T`/`G` pick the row the digits
+    // index. A digit reaches a row's first nine entries, which carry it;
+    // a click arms any, and is the only way to one past the ninth. Each
+    // row's head stands in a column of its own, so a row too long for
+    // the window — the building row, with thirteen models and its clear
+    // — wraps under its own first entry and is not taken for the next
+    // row.
     for plan in ROWS.into_iter().filter(|_| !resting) {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -548,6 +550,14 @@ fn inspector(
                         for line in water::machine_lines(r, tank, tuning.parts) {
                             ui.label(line);
                         }
+                        // Waste (Q69): what its store holds against the
+                        // most it can, whether it is clogged or fouled,
+                        // the dirt in its tank, and which way a purifier
+                        // passes water.
+                        let most = tuning.waste_of(r.model);
+                        for line in waste::machine_lines(r, most, tank, tuning.grains) {
+                            ui.label(line);
+                        }
                         match r.busy {
                             Some(b) => ui.label(format!("busy: {b} ({})", r.progress)),
                             None => ui.label("idle"),
@@ -641,6 +651,11 @@ fn inspector(
                             // Height and water (Q65), and what brings
                             // water up or takes it down here.
                             for line in power::ground_lines(mem, tuning.parts) {
+                                ui.small(line);
+                            }
+                            // The waste lying on it and the dirt in
+                            // its water (Q69).
+                            for line in waste::tile_lines(mem, tuning.grains) {
                                 ui.small(line);
                             }
                             if let Some(dep) = &mem.deposit {

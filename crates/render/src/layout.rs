@@ -81,7 +81,7 @@ impl Layout {
 /// The width of the tools and the inspector, stacked at the right, and
 /// the tools window's height.
 const SIDE: f32 = 320.0;
-const TOOLS: f32 = 440.0;
+const TOOLS: f32 = 462.0;
 
 /// Where a window goes when the layout does not say: the deployments
 /// cascade from the top left, the tools and the inspector stack at the
@@ -92,9 +92,10 @@ pub fn default_placement(name: &str, index: usize, screen: egui::Rect, open: boo
         // The inspector keeps the size it is given and scrolls past it (it
         // no longer shrinks to its content), so this is its real height.
         "inspector" => (SIDE, 260.0, true),
-        // The strip's six rows, the building row's ten entries wrapped
-        // (Q67), and the help under them: the height the window grows to
-        // at this width, so that the inspector under it starts clear.
+        // The strip's six rows, the building row's fourteen entries
+        // wrapped into five lines (Q67, Q69), and the help under them:
+        // the height the window grows to at this width, so that the
+        // inspector under it starts clear.
         "tools" => (SIDE, TOOLS, true),
         // Short of the tools and the inspector, which now reach down
         // beside it.
@@ -152,7 +153,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The tools window grew with the strip (Q67): on the window the game
+    /// The tools window grew with the strip (Q67, Q69): on the window the game
     /// opens at, the inspector starts under it, and the log lies clear of
     /// both.
     #[test]

@@ -13,11 +13,15 @@ use crate::driver::Driver;
 use crate::motion::{self, Pose};
 use crate::outlines::{TeamColors, TeamMats};
 use crate::palette::{
-    AQUEDUCT_DECK, AQUEDUCT_LEGS, BOT_HALF, Frame, Interface, LENS_BARREL_Z, LENS_GLASS_Z, LENS_Y,
-    LEVEL_RISE, MARK_HALF, Palette, ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM, SPOUT_POST, TANK_HALF,
-    TANK_RIM, WATER_SINK, block_y_off, body_half, tint,
+    AQUEDUCT_DECK, AQUEDUCT_LEGS, BOT_HALF, COMPOSTER_FLOOR, COMPOSTER_HALF, COMPOSTER_POST,
+    FLAME_HALF, Frame, INCINERATOR_BLOCK, INCINERATOR_STACK_AT, INCINERATOR_STACK_RISE, Interface,
+    LANDFILL_FLOOR, LANDFILL_HALF, LANDFILL_WALL, LENS_BARREL_Z, LENS_GLASS_Z, LENS_Y, LEVEL_RISE,
+    MARK_HALF, PURIFIER_FUNNEL, PURIFIER_HALF, PURIFIER_HEAD, PURIFIER_RADIUS, Palette,
+    ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM, SPOUT_POST, TANK_HALF, TANK_RIM, WATER_SINK, block_y_off,
+    body_half, tint,
 };
 use crate::power::{self, WireLook};
+use crate::waste;
 use crate::water::{self, PipeLook};
 use bevy::prelude::*;
 use sim::map::Terrain;
@@ -59,6 +63,13 @@ pub struct TileLook {
     pub wires: Vec<WireLook>,
     /// Every team's pipe the player's team knows of here (Q67).
     pub pipes: Vec<PipeLook>,
+    /// The size of the heap the waste lying here is drawn as, none for
+    /// no waste, and how murky its water is drawn, none for clean (Q69;
+    /// [`waste::heap_step`], [`waste::murk`]). Steps, and not the
+    /// amounts, so that a tile is rebuilt when its look changes and not
+    /// with every grain that breaks down.
+    pub heap: u8,
+    pub murk: u8,
 }
 
 pub struct TileView {
@@ -106,6 +117,41 @@ pub struct FloodMark;
 #[derive(Component)]
 pub struct DryMark;
 
+/// The heaped bin over a clogged building and the dirty drop over a
+/// fouled one (`docs/07`; Q69), in a row over the power mark's.
+#[derive(Component)]
+pub struct ClogMark;
+
+#[derive(Component)]
+pub struct FoulMark;
+
+/// What a landfill, a composter and an incinerator are drawn holding
+/// (Q69): a fill that rises with the waste in the store, and, in a
+/// landfill's tray, the heap standing on it.
+#[derive(Component)]
+pub struct StoreFill;
+
+#[derive(Component)]
+pub struct StoreHeap;
+
+/// An incinerator's fire (Q69), shown while it burns: the glow of its
+/// grate and its flames, each of which stands on `foot` and flickers
+/// about `half` its height.
+#[derive(Component)]
+pub struct Burn;
+
+#[derive(Component)]
+pub struct Flame {
+    pub foot: f32,
+    pub half: f32,
+}
+
+/// A purifier's pipes (Q69): the funnel it takes water in by and the
+/// pointed pipe it lets it out by, turned the way it passes water, and
+/// away while it passes none.
+#[derive(Component)]
+pub struct PurifierArm;
+
 /// The sleeve a tank's fill is drawn as (Q67), which rises with its
 /// water.
 #[derive(Component)]
@@ -141,6 +187,8 @@ pub struct MachineView {
     pub power_mark: Entity,
     pub flood_mark: Entity,
     pub dry_mark: Entity,
+    pub clog_mark: Entity,
+    pub foul_mark: Entity,
     pub charge_root: Entity,
     pub charge_fill: Entity,
     /// A charger's gauge, which fills with its charge.
@@ -149,6 +197,14 @@ pub struct MachineView {
     pub tank_fill: Option<Entity>,
     /// A spout's arm and the water falling from it (Q67).
     pub spout: Option<(Entity, Entity)>,
+    /// The fill of a building that shows how full of waste it is (Q69),
+    /// and the heap on a landfill's.
+    pub store_fill: Option<Entity>,
+    pub store_heap: Option<Entity>,
+    /// An incinerator's fire and its flames (Q69).
+    pub burn: Option<(Entity, [Entity; 2])>,
+    /// A purifier's pipes (Q69).
+    pub purifier: Option<Entity>,
     pub yaw: f32,
     pub yaw_prev: f32,
     /// The move or the bonk `yaw` was last turned to face, as the tile it
@@ -214,6 +270,12 @@ pub struct Tuning {
     /// stand a level deep (`docs/09`).
     pub wet: u32,
     pub parts: u32,
+    /// The most waste each model's store holds, none where it has no
+    /// store for it; the waste a tick each model burns, where it burns
+    /// any; and how many grains of dirt are a unit of waste (`docs/10`).
+    pub waste: HashMap<&'static str, lang::Num>,
+    pub burn_rate: HashMap<&'static str, lang::Num>,
+    pub grains: u32,
     /// Where the ground of a tile the team has never seen is drawn: at
     /// the height a map gives a tile it names none for.
     pub unknown_top: f32,
@@ -232,12 +294,16 @@ impl Tuning {
         let mut aqueduct_span = 0;
         let mut wet = u32::MAX;
         let mut parts = 1;
+        let mut waste = HashMap::new();
+        let mut burn_rate = HashMap::new();
+        let mut grains = 1;
         let mut unknown_top = 0.0;
         let mut drop = 1.5 * LEVEL_RISE;
         if let Ok(d) = sim::Data::load() {
             drop = (f32::from(d.world.height.step) + 0.5) * LEVEL_RISE;
             wet = d.world.water.wet;
             parts = d.world.water.parts.max(1);
+            grains = d.world.waste.grains.max(1);
             unknown_top = f32::from(d.world.height.default) * LEVEL_RISE;
             for m in Model::ALL {
                 if let Some(md) = d.machines.models.get(m.name()) {
@@ -247,6 +313,14 @@ impl Tuning {
                     }
                     if md.tank > 0 {
                         tank.insert(m.name(), md.tank);
+                    }
+                    if let Some(most) = md.store.get(waste::WASTE)
+                        && *most > lang::Num::ZERO
+                    {
+                        waste.insert(m.name(), *most);
+                    }
+                    if md.burn_rate > lang::Num::ZERO {
+                        burn_rate.insert(m.name(), md.burn_rate);
                     }
                 }
             }
@@ -261,6 +335,9 @@ impl Tuning {
             aqueduct_span,
             wet,
             parts,
+            waste,
+            burn_rate,
+            grains,
             unknown_top,
             drop,
         }
@@ -280,6 +357,28 @@ impl Tuning {
     /// The most a model's tank holds, in parts, or `None` if it has none.
     pub fn tank_of(&self, model: Model) -> Option<u32> {
         self.tank.get(model.name()).copied()
+    }
+
+    /// The most waste a model's store holds, or `None` if it has no
+    /// store for it.
+    pub fn waste_of(&self, model: Model) -> Option<lang::Num> {
+        self.waste.get(model.name()).copied()
+    }
+
+    /// How full of waste a building's store is, from nothing to one.
+    pub fn waste_fraction(&self, r: &sim::world::MachineRecord) -> f32 {
+        waste::fullness(
+            waste::stored(r),
+            self.waste_of(r.model).unwrap_or(lang::Num::ZERO),
+        )
+    }
+
+    /// The waste a model burns a tick, nothing where it burns none.
+    pub fn burn_rate_of(&self, model: Model) -> lang::Num {
+        self.burn_rate
+            .get(model.name())
+            .copied()
+            .unwrap_or(lang::Num::ZERO)
     }
 
     pub fn fraction(&self, m: &MachineSnapshot) -> f32 {
@@ -302,18 +401,18 @@ fn body_lift(model: Model) -> f32 {
     match model {
         Model::Bot => BOT_HALF,
         Model::Printer => 0.25,
-        // A landfill and a composter are depots until T54 draws them.
-        Model::Depot | Model::Landfill | Model::Composter => 0.15,
+        Model::Depot => 0.15,
         // Each stands on its tile's slab, none of it sunk in it, so a
-        // panel's low foot and a plan's small ghost still show. An
-        // incinerator is a charger, and a purifier a pump, until T54
-        // draws them.
+        // panel's low foot and a plan's small ghost still show; Q69's
+        // four as Q62's and Q67's, an incinerator on its furnace's foot.
         Model::Solar
         | Model::Charger
         | Model::Pylon
         | Model::Pump
         | Model::Tank
         | Model::Spout
+        | Model::Landfill
+        | Model::Composter
         | Model::Incinerator
         | Model::Purifier => SLAB_HALF + body_half(model).y,
         // Its body is its trough, up on its legs (Q67).
@@ -327,14 +426,19 @@ fn bar_height(model: Model) -> f32 {
     match model {
         Model::Bot => 0.85,
         Model::Printer => 0.75,
-        // Q69's four ride where their stand-ins do until T54 draws them.
-        Model::Depot | Model::Landfill | Model::Composter => 0.6,
+        Model::Depot => 0.6,
         Model::Solar => 0.7,
-        Model::Charger | Model::Incinerator => 0.65,
+        Model::Charger => 0.65,
         Model::Pylon => 0.8,
         // Q67: over the pump's handle, the tank's lid, the spout's lamp
         // and the aqueduct's trough.
-        Model::Pump | Model::Purifier => 0.85,
+        Model::Pump => 0.85,
+        // Q69: over a full landfill's heap, the composter's lamp, the
+        // flame on the incinerator's stack and the purifier's lamp.
+        Model::Landfill => 0.65,
+        Model::Composter => 0.7,
+        Model::Incinerator => 1.0,
+        Model::Purifier => 0.6,
         Model::Tank => 0.75,
         Model::Spout => 0.65,
         Model::Aqueduct => 0.5,
@@ -497,6 +601,7 @@ fn look_of(
     piped: &HashMap<TilePos, bool>,
     wet_from: u32,
     parts: u32,
+    grains: u32,
 ) -> TileLook {
     let ore = mem.deposit.is_some();
     let wet = mem.terrain == Terrain::Ground && mem.water >= wet_from;
@@ -576,6 +681,18 @@ fn look_of(
         plans,
         wires: power::wires_on(p, mem, memory, player, live),
         pipes: water::pipes_on(p, mem, memory, player, piped),
+        // Only ground holds waste (`docs/10`), and only a sheet of
+        // water is there to murk.
+        heap: if mem.terrain == Terrain::Ground {
+            waste::heap_step(mem.waste)
+        } else {
+            0
+        },
+        murk: if wet {
+            waste::murk(mem.dirt, mem.water, grains, parts)
+        } else {
+            0
+        },
     }
 }
 
@@ -665,6 +782,7 @@ pub fn sync_tiles(
             &piped,
             tuning.wet,
             tuning.parts,
+            tuning.grains,
         );
         for w in &look.wires {
             wire_mats.entry(w.team).or_insert_with(|| {
@@ -814,26 +932,28 @@ fn spawn_plans(
             Model::Site => (palette.site_cube.clone(), palette.site_mat.clone()),
             Model::Printer => (palette.printer_box.clone(), palette.printer_mat.clone()),
             Model::Solar => (palette.panel_plate.clone(), palette.panel_mat.clone()),
-            // Q69's four ghost as their stand-ins until T54 draws them:
-            // an incinerator as a charger, a purifier as a pump, and a
-            // landfill and a composter as the crate below.
-            Model::Charger | Model::Incinerator => {
-                (palette.charger_block.clone(), palette.neutral_mat.clone())
-            }
+            Model::Charger => (palette.charger_block.clone(), palette.neutral_mat.clone()),
             Model::Pylon => (palette.pylon_mast.clone(), palette.neutral_mat.clone()),
             // Q67's four, each as its own body: the pump's drum, the
             // tank's, the spout's post and the aqueduct's arch.
-            Model::Pump | Model::Purifier => {
-                (palette.pump_drum.clone(), palette.neutral_mat.clone())
-            }
+            Model::Pump => (palette.pump_drum.clone(), palette.neutral_mat.clone()),
             // In the neutral body, and not the drum's own dark one, which
             // see-through reads as a shadow on the tile.
             Model::Tank => (palette.tank_drum.clone(), palette.neutral_mat.clone()),
             Model::Spout => (palette.spout_post.clone(), palette.neutral_mat.clone()),
             Model::Aqueduct => (palette.aqueduct_arch.clone(), palette.neutral_mat.clone()),
-            Model::Depot | Model::Landfill | Model::Composter | Model::Bot => {
-                (palette.crate_box.clone(), palette.crate_mat.clone())
-            }
+            // Q69's four, each as its own body: the landfill's tray, in
+            // the neutral body as the tank's drum is and for its reason,
+            // the composter's bin, the incinerator's furnace and stack,
+            // and the purifier's drum.
+            Model::Landfill => (palette.landfill_tray.clone(), palette.neutral_mat.clone()),
+            Model::Composter => (palette.composter_bin.clone(), palette.composter_mat.clone()),
+            Model::Incinerator => (
+                palette.incinerator_block.clone(),
+                palette.furnace_mat.clone(),
+            ),
+            Model::Purifier => (palette.purifier_drum.clone(), palette.filter_mat.clone()),
+            Model::Depot | Model::Bot => (palette.crate_box.clone(), palette.crate_mat.clone()),
         };
         let (mat, scale) = match plan {
             Plan::Set(_) => (palette.ghost(materials, &live), PLAN_SCALE),
@@ -1185,8 +1305,32 @@ fn spawn_tile(
             );
         }
     }
+    // Waste lying on the ground (Q69): a heap at the tile's height, the
+    // size of what lies there, under any water that stands on it and
+    // through a shallow sheet of it. Turned by its tile, so that heaps
+    // side by side are not one stamp.
+    if let Some(heap) = waste::heap(look.heap) {
+        let material = mat(palette, palette.waste_mat.clone());
+        let turn = p.x.wrapping_mul(7).wrapping_add(p.y.wrapping_mul(13)) as f32;
+        out.push(
+            commands
+                .spawn((
+                    DespawnOnEnter(Screen::Start),
+                    Mesh3d(palette.waste_heap.clone()),
+                    MeshMaterial3d(material),
+                    Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF))
+                        .with_rotation(Quat::from_rotation_y(turn))
+                        .with_scale(Vec3::new(heap.radius, heap.height, heap.radius)),
+                ))
+                .id(),
+        );
+    }
     if look.wet && look.terrain == Terrain::Ground {
-        let sheet = mat(palette, palette.water_mat.clone());
+        // Dirty water (Q69) is the sheet itself gone murky, a step for
+        // each strength of its dirt, and no layer over it: each step a
+        // material, and a mesh of its own (`crates/render/CLAUDE.md`).
+        let (sheet_mesh, live) = palette.sheet(look.murk);
+        let sheet = mat(palette, live);
         // Tipped to the water's slope, so that a stream reads as one
         // surface and not a stair: up to the east about Z, up to the
         // north, which is -Z, about X; stretched to still cover the tile.
@@ -1196,7 +1340,7 @@ fn spawn_tile(
             commands
                 .spawn((
                     DespawnOnEnter(Screen::Start),
-                    Mesh3d(palette.water_sheet.clone()),
+                    Mesh3d(sheet_mesh),
                     MeshMaterial3d(sheet),
                     Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF + depth))
                         .with_rotation(Quat::from_rotation_z(east) * Quat::from_rotation_x(north))
@@ -1484,24 +1628,26 @@ fn body_mat(
             palette.printer_lights.clone(),
             0.5,
         ),
-        // A landfill and a composter wear the depot's art until T54
-        // draws them.
-        Model::Depot | Model::Landfill | Model::Composter => (
+        Model::Depot => (
             "depot".to_string(),
             palette.crate_texture.clone(),
             palette.crate_lights.clone(),
             0.9,
         ),
-        // A neutral body; its team is its lamp (Q62, Q67). An incinerator
-        // and a purifier too, until T54 draws them.
+        // A neutral body; its team is its lamp (Q62, Q67).
         Model::Solar
         | Model::Charger
         | Model::Pylon
         | Model::Pump
         | Model::Spout
-        | Model::Aqueduct
-        | Model::Incinerator
-        | Model::Purifier => return palette.neutral_mat.clone(),
+        | Model::Aqueduct => return palette.neutral_mat.clone(),
+        // Q69's four, each in a color of its own, its team its lamp: a
+        // landfill's dark liner, a composter's green, an incinerator's
+        // brick and a purifier's pale drum.
+        Model::Landfill => return palette.landfill_mat.clone(),
+        Model::Composter => return palette.composter_mat.clone(),
+        Model::Incinerator => return palette.furnace_mat.clone(),
+        Model::Purifier => return palette.filter_mat.clone(),
         // A tank's drum is dark, so that its fill shows against it.
         Model::Tank => return palette.tank_mat.clone(),
         Model::Site => return palette.site_mat.clone(),
@@ -1764,19 +1910,24 @@ fn spawn_machine(
     let mesh = match model {
         Model::Bot => palette.bot_cube.clone(),
         Model::Printer => palette.printer_box.clone(),
-        // Q69's four each take the nearest body until T54 draws them.
-        Model::Depot | Model::Landfill | Model::Composter => palette.crate_box.clone(),
+        Model::Depot => palette.crate_box.clone(),
         // Q62: a panel's foot under its plate, a charger's block, a
         // pylon's mast.
         Model::Solar => palette.panel_foot.clone(),
-        Model::Charger | Model::Incinerator => palette.charger_block.clone(),
+        Model::Charger => palette.charger_block.clone(),
         Model::Pylon => palette.pylon_mast.clone(),
         // Q67: a pump's low drum, a tank's tall one, a spout's post and
         // an aqueduct's arch.
-        Model::Pump | Model::Purifier => palette.pump_drum.clone(),
+        Model::Pump => palette.pump_drum.clone(),
         Model::Tank => palette.tank_drum.clone(),
         Model::Spout => palette.spout_post.clone(),
         Model::Aqueduct => palette.aqueduct_arch.clone(),
+        // Q69: a landfill's tray, a composter's bin, an incinerator's
+        // furnace and stack, and a purifier's drum.
+        Model::Landfill => palette.landfill_tray.clone(),
+        Model::Composter => palette.composter_bin.clone(),
+        Model::Incinerator => palette.incinerator_block.clone(),
+        Model::Purifier => palette.purifier_drum.clone(),
         Model::Site => palette.site_cube.clone(),
     };
     let live_mat = body_mat(palette, interface, colors, materials, player, m);
@@ -1802,8 +1953,14 @@ fn spawn_machine(
     let mut power_mark = Entity::PLACEHOLDER;
     let mut flood_mark = Entity::PLACEHOLDER;
     let mut dry_mark = Entity::PLACEHOLDER;
+    let mut clog_mark = Entity::PLACEHOLDER;
+    let mut foul_mark = Entity::PLACEHOLDER;
     let mut tank_fill = None;
     let mut spout = None;
+    let mut store_fill = None;
+    let mut store_heap = None;
+    let mut burn = None;
+    let mut purifier = None;
     let mut charge_root = Entity::PLACEHOLDER;
     let mut charge_fill = Entity::PLACEHOLDER;
     let mut gauge = None;
@@ -1885,8 +2042,7 @@ fn spawn_machine(
                     // A lamp at its head, where its lines run.
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, PYLON_LAMP, 0.0));
                 }
-                // A purifier is a pump until T54 draws it.
-                Model::Pump | Model::Purifier => {
+                Model::Pump => {
                     // A low drum with a riser of water standing on it,
                     // a handle across the riser's head and a lamp on
                     // the handle (Q67).
@@ -2002,14 +2158,205 @@ fn spawn_machine(
                         Vec3::new(0.0, AQUEDUCT_LAMP - 0.05, 0.0),
                     );
                 }
-                // An incinerator is a charger's block with its lamp and
-                // no gauge, having no battery, until T54 draws it.
-                Model::Incinerator => {
-                    spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, 0.25, 0.0));
+                Model::Landfill => {
+                    // A wide, low tray, open to the sky, with its waste
+                    // lying in it: a fill that rises from its floor to
+                    // its brim with what it holds, and on that a heap
+                    // that grows with it, so that a full one stands
+                    // heaped over its walls (Q69). A lamp on a corner.
+                    let inner = 2.0 * (LANDFILL_HALF.x - LANDFILL_WALL) - 0.01;
+                    store_fill = Some(
+                        parent
+                            .spawn((
+                                StoreFill,
+                                Mesh3d(palette.segment.clone()),
+                                MeshMaterial3d(palette.waste_mat.clone()),
+                                Transform::from_xyz(0.0, STORE_SPAN_LANDFILL.0, 0.0)
+                                    .with_scale(Vec3::new(inner, 0.004, inner)),
+                                Visibility::Hidden,
+                            ))
+                            .id(),
+                    );
+                    store_heap = Some(
+                        parent
+                            .spawn((
+                                StoreHeap,
+                                Mesh3d(palette.waste_heap.clone()),
+                                MeshMaterial3d(palette.waste_mat.clone()),
+                                Transform::from_xyz(0.0, STORE_SPAN_LANDFILL.0, 0.0)
+                                    .with_rotation(Quat::from_rotation_y(m.record.id.0 as f32)),
+                                Visibility::Hidden,
+                            ))
+                            .id(),
+                    );
+                    let corner = LANDFILL_HALF.x - LANDFILL_WALL / 2.0;
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(corner, LANDFILL_HALF.y + 0.05, corner),
+                    );
                 }
-                // A landfill and a composter are depots until T54 draws
-                // them.
-                Model::Depot | Model::Landfill | Model::Composter | Model::Site => {}
+                Model::Composter => {
+                    // A tall green bin of slats, open at the top: what
+                    // it holds rises inside it, and shows between the
+                    // slats and from above (Q69). A lamp on a post.
+                    let inner = 2.0 * (COMPOSTER_HALF.x - 0.045);
+                    store_fill = Some(
+                        parent
+                            .spawn((
+                                StoreFill,
+                                Mesh3d(palette.segment.clone()),
+                                MeshMaterial3d(palette.waste_mat.clone()),
+                                Transform::from_xyz(0.0, STORE_SPAN_COMPOSTER.0, 0.0)
+                                    .with_scale(Vec3::new(inner, 0.004, inner)),
+                                Visibility::Hidden,
+                            ))
+                            .id(),
+                    );
+                    let corner = COMPOSTER_HALF.x - COMPOSTER_POST / 2.0;
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(corner, COMPOSTER_HALF.y + 0.05, corner),
+                    );
+                }
+                Model::Incinerator => {
+                    // A brick furnace with a stack on one corner and a
+                    // grate beside it. A sleeve of waste round the
+                    // furnace rises with what it holds, as a tank's
+                    // does with its water; and while it burns the grate
+                    // glows and a flame stands on the stack and another
+                    // on the grate (Q69). A lamp on the corner in front.
+                    let top = INCINERATOR_BLOCK.y;
+                    store_fill = Some(
+                        parent
+                            .spawn((
+                                StoreFill,
+                                Mesh3d(palette.segment.clone()),
+                                MeshMaterial3d(palette.waste_mat.clone()),
+                                Transform::from_xyz(0.0, STORE_SPAN_INCINERATOR.0, 0.0).with_scale(
+                                    Vec3::new(
+                                        2.0 * INCINERATOR_BLOCK.x + 0.024,
+                                        0.004,
+                                        2.0 * INCINERATOR_BLOCK.z + 0.024,
+                                    ),
+                                ),
+                                Visibility::Hidden,
+                            ))
+                            .id(),
+                    );
+                    let grate = Vec3::new(INCINERATOR_GRATE.x, top, INCINERATOR_GRATE.y);
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.tank_mat.clone()),
+                        Transform::from_translation(grate + 0.01 * Vec3::Y)
+                            .with_scale(Vec3::new(0.24, 0.02, 0.24)),
+                    ));
+                    let mut flames = [Entity::PLACEHOLDER; 2];
+                    let stack = Vec3::new(
+                        INCINERATOR_STACK_AT.x,
+                        top + INCINERATOR_STACK_RISE,
+                        INCINERATOR_STACK_AT.y,
+                    );
+                    let fire = parent
+                        .spawn((Burn, Transform::default(), Visibility::Hidden))
+                        .with_children(|fire| {
+                            fire.spawn((
+                                Mesh3d(palette.segment.clone()),
+                                MeshMaterial3d(palette.ember_mat.clone()),
+                                Transform::from_translation(grate + 0.022 * Vec3::Y)
+                                    .with_scale(Vec3::new(0.2, 0.02, 0.2)),
+                            ));
+                            // The flame's mesh is the tall one on the
+                            // stack; the grate's is that at half size.
+                            for (i, (at, size, mat)) in [
+                                (stack, 1.0, palette.flame_mat.clone()),
+                                (grate + 0.03 * Vec3::Y, 0.5, palette.ember_mat.clone()),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                let half = FLAME_HALF * size;
+                                flames[i] = fire
+                                    .spawn((
+                                        Flame { foot: at.y, half },
+                                        Mesh3d(palette.flame_cone.clone()),
+                                        MeshMaterial3d(mat),
+                                        Transform::from_xyz(at.x, at.y + half, at.z)
+                                            .with_scale(Vec3::splat(size)),
+                                    ))
+                                    .id();
+                            }
+                        })
+                        .id();
+                    burn = Some((fire, flames));
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(-0.18, top + 0.05, 0.18),
+                    );
+                }
+                Model::Purifier => {
+                    // A pale drum with a dark band round it and a lamp
+                    // on top. While it passes water, a wide funnel in
+                    // waste's color stands out from its inlet side and
+                    // a pipe of clean water, ending in a point, from
+                    // its outlet side: an arrow through the drum, the
+                    // way the water goes. Both are away while it passes
+                    // none (Q69).
+                    parent.spawn((
+                        Mesh3d(palette.purifier_band.clone()),
+                        MeshMaterial3d(palette.tank_mat.clone()),
+                        Transform::default(),
+                    ));
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(0.0, PURIFIER_HALF + 0.05, 0.0),
+                    );
+                    // Built passing north, which is -Z: cones point up
+                    // as they are made, so each is tipped to point there.
+                    let north = Quat::from_rotation_x(-FRAC_PI_2);
+                    let pipe = PURIFIER_PIPE;
+                    purifier = Some(
+                        parent
+                            .spawn((PurifierArm, Transform::default(), Visibility::Hidden))
+                            .with_children(|arm| {
+                                arm.spawn((
+                                    Mesh3d(palette.segment.clone()),
+                                    MeshMaterial3d(palette.pipe_mat.clone()),
+                                    Transform::from_xyz(0.0, 0.0, -PURIFIER_RADIUS - pipe / 2.0)
+                                        .with_scale(Vec3::new(0.1, 0.1, pipe)),
+                                ));
+                                arm.spawn((
+                                    Mesh3d(palette.purifier_head.clone()),
+                                    MeshMaterial3d(palette.pipe_mat.clone()),
+                                    Transform::from_xyz(
+                                        0.0,
+                                        0.0,
+                                        -PURIFIER_RADIUS - pipe - PURIFIER_HEAD.y / 2.0,
+                                    )
+                                    .with_rotation(north),
+                                ));
+                                arm.spawn((
+                                    Mesh3d(palette.purifier_funnel.clone()),
+                                    MeshMaterial3d(palette.waste_mat.clone()),
+                                    Transform::from_xyz(
+                                        0.0,
+                                        0.0,
+                                        PURIFIER_RADIUS + PURIFIER_FUNNEL.y / 2.0,
+                                    )
+                                    .with_rotation(north),
+                                ));
+                            })
+                            .id(),
+                    );
+                }
+                Model::Depot | Model::Site => {}
             }
             // A site's team is its outline (Q43): the body's own mesh, a
             // little larger. Every other machine's is its lights (Q45, Q47).
@@ -2061,6 +2408,29 @@ fn spawn_machine(
                     BillboardBar,
                     Mesh3d(palette.dry_quad.clone()),
                     MeshMaterial3d(palette.dry_mat.clone()),
+                    Transform::from_xyz(0.0, bar_height(model) + 0.3, 0.0),
+                    Visibility::Hidden,
+                ))
+                .id();
+            // The clogged mark and the fouled mark (Q69), in a row of
+            // their own over those three: all five face the camera
+            // together from the one place.
+            clog_mark = parent
+                .spawn((
+                    ClogMark,
+                    BillboardBar,
+                    Mesh3d(palette.clog_quad.clone()),
+                    MeshMaterial3d(palette.clog_mat.clone()),
+                    Transform::from_xyz(0.0, bar_height(model) + 0.3, 0.0),
+                    Visibility::Hidden,
+                ))
+                .id();
+            foul_mark = parent
+                .spawn((
+                    FoulMark,
+                    BillboardBar,
+                    Mesh3d(palette.foul_quad.clone()),
+                    MeshMaterial3d(palette.foul_mat.clone()),
                     Transform::from_xyz(0.0, bar_height(model) + 0.3, 0.0),
                     Visibility::Hidden,
                 ))
@@ -2128,11 +2498,17 @@ fn spawn_machine(
         power_mark,
         flood_mark,
         dry_mark,
+        clog_mark,
+        foul_mark,
         charge_root,
         charge_fill,
         gauge,
         tank_fill,
         spout,
+        store_fill,
+        store_heap,
+        burn,
+        purifier,
         yaw,
         yaw_prev: yaw,
         heading: None,
@@ -2152,6 +2528,43 @@ const TANK_FILL_MID: f32 = 0.25 * TANK_RIM;
 /// How far from its post's centre a spout's arm ends: just over the edge
 /// of the tile it pours onto.
 const SPOUT_REACH: f32 = 0.6;
+
+/// Where a building's fill of waste rises from and to, about its body's
+/// centre (Q69): in a landfill's tray from its floor to just under its
+/// brim, in a composter's bin from its floor to under its top slat's
+/// edge, and round an incinerator's furnace from its foot to under its
+/// top. None for a model that does not show how full it is.
+const STORE_SPAN_LANDFILL: (f32, f32) = (LANDFILL_FLOOR - LANDFILL_HALF.y, LANDFILL_HALF.y - 0.015);
+const STORE_SPAN_COMPOSTER: (f32, f32) =
+    (COMPOSTER_FLOOR - COMPOSTER_HALF.y, COMPOSTER_HALF.y - 0.03);
+const STORE_SPAN_INCINERATOR: (f32, f32) = (0.02 - INCINERATOR_BLOCK.y, INCINERATOR_BLOCK.y - 0.06);
+
+fn store_span(model: Model) -> Option<(f32, f32)> {
+    match model {
+        Model::Landfill => Some(STORE_SPAN_LANDFILL),
+        Model::Composter => Some(STORE_SPAN_COMPOSTER),
+        Model::Incinerator => Some(STORE_SPAN_INCINERATOR),
+        _ => None,
+    }
+}
+
+/// Where on an incinerator's top its grate lies, across from its stack;
+/// and how far a purifier's outlet pipe runs from its drum before its
+/// point, which ends just over the edge of the tile it passes water to,
+/// as a spout's arm does.
+const INCINERATOR_GRATE: Vec2 = Vec2::new(0.11, 0.11);
+const PURIFIER_PIPE: f32 = 0.2;
+
+/// The turn about Y that points a part built toward north, which is -Z,
+/// the way `dir` is; east is +X.
+fn turned(dir: sim::map::Dir) -> Quat {
+    Quat::from_rotation_y(match dir {
+        sim::map::Dir::N => 0.0,
+        sim::map::Dir::E => -FRAC_PI_2,
+        sim::map::Dir::S => PI,
+        sim::map::Dir::W => FRAC_PI_2,
+    })
+}
 
 /// A small lamp in its team's color, on a panel, a charger or a pylon.
 fn spawn_lamp(
@@ -2315,13 +2728,7 @@ pub fn water_looks(
             *vis = want;
         }
         let Some(dir) = pouring else { continue };
-        // The arm is built toward north, which is -Z; east is +X.
-        let turn = Quat::from_rotation_y(match dir {
-            sim::map::Dir::N => 0.0,
-            sim::map::Dir::E => -FRAC_PI_2,
-            sim::map::Dir::S => PI,
-            sim::map::Dir::W => FRAC_PI_2,
-        });
+        let turn = turned(dir);
         if t.rotation != turn {
             t.rotation = turn;
         }
@@ -2335,6 +2742,116 @@ pub fn water_looks(
         {
             s.scale.y = fall;
             s.translation.y = -fall / 2.0;
+        }
+    }
+}
+
+/// Waste on the machines (`docs/07`; Q69), whether looked at or not: the
+/// clogged mark and the fouled mark while the snapshot says so; the fill
+/// of a landfill, a composter and an incinerator, risen to the waste in
+/// its store against its model's capacity, with the heap on a landfill's;
+/// an incinerator's fire, flickering, in any tick its store holds what
+/// it burns; and a purifier's pipes, turned the way it passes water and
+/// away while it passes none.
+pub fn waste_looks(
+    time: Res<Time>,
+    driver: NonSend<DriverResource>,
+    tuning: Res<Tuning>,
+    ents: Res<Entities>,
+    mut shown: Query<
+        &mut Visibility,
+        Or<(
+            With<ClogMark>,
+            With<FoulMark>,
+            With<StoreFill>,
+            With<StoreHeap>,
+            With<Burn>,
+            With<PurifierArm>,
+        )>,
+    >,
+    mut placed: Query<
+        (&mut Transform, Option<&Flame>),
+        Or<(
+            With<StoreFill>,
+            With<StoreHeap>,
+            With<Flame>,
+            With<PurifierArm>,
+        )>,
+    >,
+) {
+    let snap = driver.0.drawn();
+    let now = time.elapsed_secs();
+    let mut show = |e: Entity, on: bool| {
+        if let Ok(mut vis) = shown.get_mut(e) {
+            let want = if on {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if *vis != want {
+                *vis = want;
+            }
+        }
+    };
+    for m in &snap.machines {
+        let Some(view) = ents.machines.get(&m.record.id) else {
+            continue;
+        };
+        let r = &m.record;
+        show(view.clog_mark, waste::clogged(r) && view.shown);
+        show(view.foul_mark, waste::fouled(r) && view.shown);
+        if let (Some(fill), Some((foot, brim))) = (view.store_fill, store_span(r.model)) {
+            // An empty one shows its bare floor, and no sliver of waste.
+            let full = tuning.waste_fraction(r);
+            let (height, middle) = waste::rise(foot, brim, full);
+            show(fill, full > 0.0);
+            if let Ok((mut t, _)) = placed.get_mut(fill)
+                && t.scale.y != height
+            {
+                t.scale.y = height;
+                t.translation.y = middle;
+            }
+            // A landfill's heap stands on its fill, and is not there
+            // while it holds nothing.
+            if let Some(heap) = view.store_heap {
+                let mound = waste::mound(full);
+                show(heap, mound.is_some());
+                if let (Some(mound), Ok((mut t, _))) = (mound, placed.get_mut(heap)) {
+                    let scale = Vec3::new(mound.radius, mound.height, mound.radius);
+                    if t.scale != scale {
+                        t.scale = scale;
+                        t.translation.y = foot + height - 0.002;
+                    }
+                }
+            }
+        }
+        if let Some((fire, flames)) = view.burn {
+            let burning = waste::burning(r, tuning.burn_rate_of(r.model));
+            show(fire, burning);
+            if burning {
+                // Each flame stretches and thins by turns, standing on
+                // its foot, and no two incinerators in step.
+                for (i, flame) in flames.into_iter().enumerate() {
+                    let Ok((mut t, Some(Flame { foot, half }))) = placed.get_mut(flame) else {
+                        continue;
+                    };
+                    let beat = now * 11.0 + r.id.0 as f32 * 1.7 + i as f32 * 2.3;
+                    let stretch = 1.0 + 0.22 * beat.sin() + 0.1 * (beat * 2.7).sin();
+                    let size = half / FLAME_HALF;
+                    t.scale = Vec3::new(size * (1.15 - 0.15 * stretch), size * stretch, size);
+                    t.translation.y = foot + half * stretch;
+                }
+            }
+        }
+        if let Some(arm) = view.purifier {
+            let passing = r.pouring.flatten();
+            show(arm, passing.is_some());
+            if let (Some(dir), Ok((mut t, _))) = (passing, placed.get_mut(arm)) {
+                let turn = turned(dir);
+                if t.rotation != turn {
+                    t.rotation = turn;
+                }
+            }
         }
     }
 }
@@ -2864,6 +3381,7 @@ mod tests {
             &HashMap::new(),
             10,
             100,
+            1000,
         )
     }
 
@@ -2938,6 +3456,118 @@ mod tests {
         assert!((TANK_FILL_MID + TANK_FILL_HALF - (TANK_HALF - TANK_RIM / 2.0)).abs() < 1e-6);
         // A spout's arm ends over the tile it pours onto.
         const { assert!(SPOUT_REACH > 0.5 && SPOUT_REACH < 0.65) };
+    }
+
+    /// Q69's four bodies stand on their tiles, none of it sunk in it;
+    /// what each holds rises inside it; and its bars and marks ride
+    /// clear of the highest of it.
+    #[test]
+    fn the_four_waste_bodies_stand_on_their_tiles_and_fill_inside_themselves() {
+        for (model, foot) in [
+            (Model::Landfill, LANDFILL_HALF.y),
+            (Model::Composter, COMPOSTER_HALF.y),
+            (Model::Incinerator, INCINERATOR_BLOCK.y),
+            (Model::Purifier, PURIFIER_HALF),
+        ] {
+            assert!(
+                (body_lift(model) - foot - SLAB_HALF).abs() < 1e-6,
+                "{}",
+                model.name()
+            );
+        }
+        // The three keepers show how full they are, and no other model.
+        for model in Model::ALL {
+            let keeps = matches!(
+                model,
+                Model::Landfill | Model::Composter | Model::Incinerator
+            );
+            assert_eq!(store_span(model).is_some(), keeps, "{}", model.name());
+            let Some((foot, brim)) = store_span(model) else {
+                continue;
+            };
+            let half = body_half(model).y;
+            assert!(
+                -half < foot && foot < brim && brim < half,
+                "{}",
+                model.name()
+            );
+        }
+        // A landfill's fill lies on its floor, and its heap, at its
+        // greatest, inside its walls and under its bar.
+        assert!((STORE_SPAN_LANDFILL.0 + LANDFILL_HALF.y - LANDFILL_FLOOR).abs() < 1e-6);
+        let mound = waste::mound(1.0).unwrap();
+        assert!(mound.radius * 1.21 < LANDFILL_HALF.x - LANDFILL_WALL);
+        assert!(STORE_SPAN_LANDFILL.1 + mound.height < bar_height(Model::Landfill) - 0.1);
+        // An incinerator's flame, stretched as far as it flickers, is
+        // under its bar; and its grate lies on its top beside its stack.
+        let flame = INCINERATOR_BLOCK.y + INCINERATOR_STACK_RISE + 2.0 * FLAME_HALF * 1.32;
+        assert!(flame < bar_height(Model::Incinerator), "{flame}");
+        const { assert!(INCINERATOR_GRATE.x + 0.12 < INCINERATOR_BLOCK.x) };
+        const { assert!(INCINERATOR_GRATE.x - 0.12 > INCINERATOR_STACK_AT.x + 0.08) };
+        // A purifier's funnel and its pipe's point are no wider than
+        // its drum is high, so neither is sunk in the ground; the funnel
+        // stays on its tile, and the point ends just over the edge, on
+        // the tile the water goes to.
+        const { assert!(PURIFIER_FUNNEL.x <= PURIFIER_HALF && PURIFIER_HEAD.x <= PURIFIER_HALF) };
+        const { assert!(PURIFIER_RADIUS + PURIFIER_FUNNEL.y < 0.5) };
+        let reach = PURIFIER_RADIUS + PURIFIER_PIPE + PURIFIER_HEAD.y;
+        assert!(reach > 0.5 && reach < 0.65, "{reach}");
+        // The way it passes is the way its pipes are turned: a part
+        // built toward north points east when it passes east.
+        let east = turned(sim::map::Dir::E) * Vec3::NEG_Z;
+        assert!((east - Vec3::X).length() < 1e-6, "{east}");
+        let south = turned(sim::map::Dir::S) * Vec3::NEG_Z;
+        assert!((south - Vec3::Z).length() < 1e-6, "{south}");
+        let west = turned(sim::map::Dir::W) * Vec3::NEG_Z;
+        assert!((west - Vec3::NEG_X).length() < 1e-6, "{west}");
+        assert_eq!(turned(sim::map::Dir::N) * Vec3::NEG_Z, Vec3::NEG_Z);
+    }
+
+    /// A tile's look carries the size of its heap and the murk of its
+    /// water (Q69), and neither changes with every grain.
+    #[test]
+    fn a_tiles_look_carries_its_heap_and_its_murk() {
+        let num = |text: &str| lang::Num::parse_num_str(text).unwrap();
+        let clean = look(&[((0, 0), ground(4, 0))]);
+        assert_eq!((clean.heap, clean.murk), (0, 0));
+        // Waste on the ground: a heap, the larger for more.
+        let mut dumped = ground(4, 0);
+        dumped.waste = num("4");
+        let small = look(&[((0, 0), dumped.clone())]);
+        assert_eq!(small.heap, waste::heap_step(num("4")));
+        dumped.waste = num("40");
+        let large = look(&[((0, 0), dumped.clone())]);
+        assert!(large.heap > small.heap && small.heap > 0);
+        assert!(small != clean && large != small, "the tile is rebuilt");
+        // It lies under water too, whatever stands on it.
+        dumped.water = 50;
+        assert_eq!(look(&[((0, 0), dumped.clone())]).heap, large.heap);
+        // Rock holds none.
+        dumped.terrain = Terrain::Rock;
+        assert_eq!(look(&[((0, 0), dumped)]).heap, 0);
+        // Dirt in a sheet of water: a hundred parts to a level here and
+        // a thousand grains to the unit, so 250 grains in half a level
+        // is half a unit a level.
+        let mut lake = ground(4, 50);
+        lake.dirt = 250;
+        let murky = look(&[((0, 0), lake.clone())]);
+        assert_eq!(murky.murk, waste::murk(250, 50, 1000, 100));
+        assert_eq!(murky.murk, 3);
+        assert!(murky.wet && murky != look(&[((0, 0), ground(4, 50))]));
+        // A grain breaking down is no new look, and so no rebuilt tile.
+        lake.dirt = 249;
+        assert!(
+            look(&[((0, 0), lake.clone())])
+                == look(&[((0, 0), {
+                    let mut l = lake.clone();
+                    l.dirt = 248;
+                    l
+                })])
+        );
+        // Damp ground has no sheet to murk.
+        let mut damp = ground(4, 5);
+        damp.dirt = 50;
+        assert_eq!(look(&[((0, 0), damp)]).murk, 0);
     }
 
     #[test]

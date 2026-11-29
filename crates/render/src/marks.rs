@@ -586,6 +586,31 @@ mod tests {
                 }
             }
         }
+        // Q69's four are all past the ninth: the strip writes each
+        // without a digit, no digit arms it, and a click does, a second
+        // click disarming it.
+        assert_eq!(building.len(), 14, "thirteen models and clear");
+        for (n, name) in [
+            (10, "landfill"),
+            (11, "composter"),
+            (12, "incinerator"),
+            (13, "purifier"),
+        ] {
+            let tool = Tool::Mark(PlanKind::Building, Some(name.into()));
+            assert_eq!(building[n - 1].as_deref(), Some(name));
+            assert_eq!(entry_label(n - 1, Some(name)), name);
+            assert_eq!(r.key(PlanKind::Building, n, &Tool::Select), None);
+            assert_eq!(
+                r.pick(PlanKind::Building, n, &Tool::Select),
+                Some(tool.clone())
+            );
+            assert_eq!(r.pick(PlanKind::Building, n, &tool), Some(Tool::Select));
+            assert_eq!(
+                ghost_of(&tool).unwrap().building,
+                Some(Plan::Set(name.into())),
+                "and its ghost is that model's"
+            );
+        }
         assert_eq!(entry_label(0, Some("printer")), "1 printer");
         assert_eq!(entry_label(8, Some("aqueduct")), "9 aqueduct");
         assert_eq!(entry_label(9, None), "clear");

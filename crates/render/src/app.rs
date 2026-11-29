@@ -266,12 +266,14 @@ pub fn run(setup: Setup, autostart: bool) {
             view::interpolate,
             view::health_bars,
             view::fault_marks,
-            // Power and the water network on the map (Q62, Q67): one
-            // entry of the chain, since a chain takes at most twenty.
+            // Power, the water network and waste on the map (Q62, Q67,
+            // Q69): one entry of the chain, since a chain takes at most
+            // twenty.
             (
                 view::power_marks,
                 view::charge_bars,
                 view::water_looks,
+                view::waste_looks,
                 view::pylon_lines,
             ),
             view::sounds,
