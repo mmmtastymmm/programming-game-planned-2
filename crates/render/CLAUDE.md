@@ -42,8 +42,11 @@ takes one up are `wire_plan_bar` and `wire_hatch_bar`, a mesh each, and a
 laid wire and a pylon's line are opaque (Q62). The ground and water
 (Q65) add four more, a mesh each: `water_sheet`, `ground_plan_frame`,
 `ground_plan_block` under a plan to raise a tile, and
-`ground_hatch_quad` over one to lower it. A new translucent layer over paint, or over
-any other translucent mesh, follows the same rule.
+`ground_hatch_quad` over one to lower it. A pipe plan (Q67) adds two, as a
+wire plan did: `pipe_plan_bar` and `pipe_hatch_bar`, which lie across a
+wire plan's line on a tile planned for both; a laid pipe and an aqueduct's
+line are opaque, as a wire and a pylon's line are. A new translucent layer
+over paint, or over any other translucent mesh, follows the same rule.
 
 **Reproducing it.** It takes scale: paint most of the screen, put the layer
 over all of it, and compare a burst of consecutive frames. A three-tile test

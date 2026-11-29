@@ -4,7 +4,7 @@
 
 use sim::world::{GridFigures, MachineRecord, Model, TileMemory, TileState};
 use sim::{TeamId, TilePos};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// One team's wire on a tile, as drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,7 +32,21 @@ pub fn wires_on(
     player: TeamId,
     live: &HashMap<TilePos, bool>,
 ) -> Vec<WireLook> {
-    mem.wires
+    runs_on(p, mem, memory, player, live, |m| &m.wires)
+}
+
+/// What [`wires_on`] and a pipe's twin of it (`crate::water::pipes_on`)
+/// share: the runs of the marks `of` picks from a tile, one per team with
+/// one on `p`.
+pub(crate) fn runs_on(
+    p: TilePos,
+    mem: &TileMemory,
+    memory: &HashMap<TilePos, &TileMemory>,
+    player: TeamId,
+    live: &HashMap<TilePos, bool>,
+    of: fn(&TileMemory) -> &BTreeSet<TeamId>,
+) -> Vec<WireLook> {
+    of(mem)
         .iter()
         .map(|team| {
             let mut mask = 0u8;
@@ -42,7 +56,7 @@ pub fn wires_on(
                     .get(&n)
                     .filter(|m| m.state != TileState::Unknown)
                     .is_some_and(|m| {
-                        m.wires.contains(team)
+                        of(m).contains(team)
                             || m.building
                                 .as_ref()
                                 .is_some_and(|b| b.team == *team && b.model != Model::Site)
@@ -68,10 +82,21 @@ pub fn pylon_pairs(
     shown: &[(TeamId, Model, TilePos)],
     span: i64,
 ) -> Vec<(TeamId, TilePos, TilePos)> {
+    span_pairs(shown, Model::Pylon, span)
+}
+
+/// What [`pylon_pairs`] and an aqueduct's twin of it
+/// (`crate::water::aqueduct_pairs`) share: the pairs every `hub` joins
+/// across `span`.
+pub(crate) fn span_pairs(
+    shown: &[(TeamId, Model, TilePos)],
+    hub: Model,
+    span: i64,
+) -> Vec<(TeamId, TilePos, TilePos)> {
     let reach = span.saturating_mul(span);
     let mut out = Vec::new();
     for (team, model, at) in shown {
-        if *model != Model::Pylon {
+        if *model != hub {
             continue;
         }
         for (other_team, other, to) in shown {
@@ -81,7 +106,7 @@ pub fn pylon_pairs(
             if at.dist2(*to) > reach {
                 continue;
             }
-            // A pair of pylons is found from both ends; keep one.
+            // A pair of hubs is found from both ends; keep one.
             let (a, b) = if (at.x, at.y) <= (to.x, to.y) {
                 (*at, *to)
             } else {
@@ -193,13 +218,12 @@ pub fn grid_line(g: &GridFigures, speed: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sim::EntityId;
     use sim::map::Terrain;
-    use std::collections::BTreeSet;
 
-    fn tile(wires: &[u32], building: Option<(u32, Model)>, at: TilePos) -> TileMemory {
+    pub(crate) fn tile(wires: &[u32], building: Option<(u32, Model)>, at: TilePos) -> TileMemory {
         TileMemory {
             state: TileState::Visible,
             seen_at: 1,

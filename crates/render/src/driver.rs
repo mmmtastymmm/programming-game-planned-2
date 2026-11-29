@@ -962,6 +962,17 @@ impl Driver {
             .map(|t| t.wires.iter().map(|(p, _)| *p).collect())
             .unwrap_or_default()
     }
+
+    /// The tiles carrying the player's team's own pipe, as the sim last
+    /// reported them (Q67).
+    pub fn piped(&self) -> std::collections::BTreeSet<sim::TilePos> {
+        self.snapshot()
+            .teams
+            .iter()
+            .find(|t| t.id == self.player)
+            .map(|t| t.pipes.iter().map(|(p, _)| *p).collect())
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
