@@ -33,6 +33,7 @@ from sense import ore_sources, charge_sources, earth_sources
 from act import try_move, try_move_to, try_pick, try_drop, try_build, try_deconstruct
 from act import try_paint, try_unpaint, try_overlay, try_unoverlay
 from act import try_wire, try_unwire, try_recharge
+from act import try_pipe, try_unpipe
 from act import try_dig, try_fill, try_mine
 from nav import approach
 from share import rank
@@ -126,6 +127,43 @@ def wire_step() -> bool:
     return True
 
 
+# Piping
+
+
+# Ore one tile of pipe costs (data/machines.toml).
+PIPE_COST: int = 3
+
+
+def pipe_step() -> bool:
+    """One step of piping; False when there is no pipe plan to act on.
+
+    Pipe is wire's twin: it joins buildings into a water network as wire
+    joins them into a grid. Takes up pipe planned for removal first.
+    Otherwise fetches ore, since a tile of pipe costs PIPE_COST, and lays
+    the nearest planned pipe.
+    """
+    plan = plans("pipe")
+    target = nearest([(p[0], p[1]) for p in plan if p[2] is None])
+    if target is not None:
+        if approach(target) and not try_unpipe(target[0], target[1]):
+            wait(1)
+        return True
+    lay = [(p[0], p[1]) for p in plan if p[2] is not None]
+    if not lay:
+        return False
+    if me().load["ore"] < PIPE_COST:
+        source = nearest(ore_sources())
+        if source is None:
+            return False
+        if approach(source) and not try_pick("ore"):
+            wait(1)
+        return True
+    target = nearest(lay)
+    if approach(target) and not try_pipe(target[0], target[1]):
+        wait(1)
+    return True
+
+
 # Shaping the ground
 
 
@@ -197,9 +235,14 @@ def ground_step() -> bool:
 
 
 def at_work(p: tuple[int, int]) -> bool:
-    """Whether another of the team's bots beside p is digging or filling."""
+    """Whether p is another bot's for now: one of the team's stands on it,
+    so it cannot be dug or filled, or one beside it is digging or filling.
+    Two bots each standing on the tile the other wants would otherwise
+    wait on each other for ever."""
     for m in machines("bot", me().team):
-        if m.id != me().id and m.busy in ("dig", "fill") and adjacent(m.pos, p):
+        if m.id == me().id:
+            continue
+        if same(m.pos, p) or (m.busy in ("dig", "fill") and adjacent(m.pos, p)):
             return True
     return False
 
