@@ -34,9 +34,17 @@ in a loop:
 
 A flooded bot (in water deeper than it wades) cannot move, and go_to and
 approach then work on getting it out: see escape_step.
+
+Waste lying on a tile hurts a bot that stands on it, a little every tick.
+So before each step go_to and approach look at the tile `move_to` would
+take the bot onto, and if waste lies on it they step round it (skirt);
+`try_step` and `march` refuse such a tile, so a patrol turns at it, and
+a searched route (path) keeps off waste. With no way round, the bot
+crosses. One thing can still put a bot on waste: `move_to` steps aside
+when another bot stands where it was going, onto whatever is there.
 """
 
-from geo import DIRS, OFFSETS, at, same, adjacent, neighbors
+from geo import DIRS, OFFSETS, at, same, neighbors
 from act import try_move, try_move_to, try_dig, try_fill
 
 # How many levels up or down one step may go (data/world.toml, height.step).
@@ -74,6 +82,8 @@ route: dict = {"aim": None, "steps": [], "at": None, "trail": []}
 edge: dict = {"n": None, "e": None, "s": None, "w": None}
 # The tile a flooded bot is digging down to drain its own (escape_step).
 sump: dict = {"at": None}
+# Whether the last search passed over a tile for the waste on it (path).
+shut: dict = {"waste": False}
 
 
 # Looking at the ground
@@ -105,7 +115,7 @@ def can_step(d: str) -> bool:
     return abs(t.height - tile(here[0], here[1]).height) <= STEP
 
 
-def try_step(d: str, drop: bool = False) -> bool:
+def try_step(d: str, drop: bool = False, foul: bool = False) -> bool:
     """Step one tile in direction d if the ground allows it; True if the
     bot moved.
 
@@ -113,6 +123,9 @@ def try_step(d: str, drop: bool = False) -> bool:
     STEP is refused, and so is a cliff up, deep water, rock, a building
     and the map's edge. Pass drop=True to step off a drop as well, and
     fall.
+
+    A tile that holds waste is refused too, since a bot standing on
+    waste loses health every tick: pass foul=True to step onto it.
 
     A bot with pace that moves into a standing bot bonks it a tile
     onward, off a cliff if there is one. So a bot with pace steps with
@@ -128,6 +141,8 @@ def try_step(d: str, drop: bool = False) -> bool:
         return try_move(d)
     t = tile(x, y)
     if t is None or not standable(t):
+        return False
+    if t.waste > 0 and not foul:
         return False
     if abs(t.height - tile(here[0], here[1]).height) > STEP:
         return False
@@ -166,11 +181,19 @@ def learn_edges(here: tuple[int, int]) -> None:
 
 
 def path(
-    goals: list[tuple[int, int]], limit: int = SEARCH_LIMIT, margin: int = MARGIN
+    goals: list[tuple[int, int]],
+    limit: int = SEARCH_LIMIT,
+    margin: int = MARGIN,
+    foul: bool = False,
 ) -> list[str] | None:
     """The shortest list of directions from here to any tile in goals,
     by steps a bot may take, that stays within `margin` tiles of the
     box round here and the goals.
+
+    A route keeps off tiles that hold waste, but for the goals
+    themselves, and shut["waste"] says afterward whether the search
+    passed over any tile for that. Pass foul=True for a route that may
+    cross waste.
 
     Returns [] when already on a goal, and None when no route is found
     within the search box and limit. A route goes only between tiles at
@@ -190,6 +213,7 @@ def path(
     most SEARCH_LIMIT tiles, so a search that fails for want of a route
     takes some seventy ticks.
     """
+    shut["waste"] = False
     here = at(me().pos)
     wanted = set([at(g) for g in goals])
     if here in wanted:
@@ -267,6 +291,10 @@ def path(
             elif t.terrain != "ground" or t.building is not None or t.water > WADE:
                 came[q] = None
                 continue
+            elif t.waste > 0 and not foul and q not in targets:
+                shut["waste"] = True
+                came[q] = None
+                continue
             else:
                 qh = t.height
             high[q] = qh
@@ -325,6 +353,35 @@ def along(here: tuple[int, int]) -> bool:
     return False
 
 
+def skirt(here: tuple[int, int], aim: tuple[int, int], upright: bool) -> bool:
+    """Step round the waste on the tile ahead, the one `move_to` would
+    step onto on the way to aim; True if the bot moved.
+
+    A bot standing on waste loses health every tick. So it steps to one
+    side instead, the side nearer aim first, and goes on from there:
+    `upright` says the tile ahead is north or south of it, so the sides
+    are east and west. It takes no step back onto a tile it has just
+    left, and none onto more waste. False, and no step, when the tile
+    ahead is aim itself or neither side is a step: there is no way
+    round, and the bot crosses.
+    """
+    dx = aim[0] - here[0]
+    dy = aim[1] - here[1]
+    if upright:
+        if dx == 0 and abs(dy) == 1:
+            return False
+        sides = ["e", "w"] if dx >= 0 else ["w", "e"]
+    else:
+        if dy == 0 and abs(dx) == 1:
+            return False
+        sides = ["n", "s"] if dy >= 0 else ["s", "n"]
+    for d in sides:
+        o = OFFSETS[d]
+        if (here[0] + o[0], here[1] + o[1]) not in route["trail"] and try_step(d):
+            return True
+    return False
+
+
 def advance(m: Machine, aim: tuple[int, int], beside: bool) -> int:
     """One move toward aim, or toward any tile next to it if `beside`,
     for the bot whose record is m: STEPPED after a step on a clear path,
@@ -337,7 +394,7 @@ def advance(m: Machine, aim: tuple[int, int], beside: bool) -> int:
     if m.flooded:
         escape_step()
         return SLOW
-    here = at(m.pos)
+    here = m.pos
     if route["aim"] != aim:
         forget()
         route["aim"] = aim
@@ -348,8 +405,23 @@ def advance(m: Machine, aim: tuple[int, int], beside: bool) -> int:
         trail.append(here)
         if len(trail) > TRAIL:
             trail.pop(0)
-        if try_move_to(aim[0], aim[1]):
+        # The tile move_to would step onto: the one beside the bot that
+        # is nearest aim, the first of n, e, s and w among equals. If
+        # waste lies on it, the bot steps round.
+        x, y = here
+        dx = aim[0] - x
+        dy = aim[1] - y
+        if abs(dy) > abs(dx) or (abs(dy) == abs(dx) and (dy > 0 or dx < 0)):
+            t = tile(x, y + (1 if dy > 0 else -1))
+        else:
+            t = tile(x + (1 if dx > 0 else -1), y)
+        if t is not None and t.waste > 0 and skirt(here, aim, t.x == x):
             return STEPPED
+        try:
+            move_to(aim[0], aim[1])
+            return STEPPED
+        except ValueError:
+            pass
     # Pacing, or boxed in: search.
     route["trail"] = []
     # A way round something small is close by: look there first, which
@@ -358,6 +430,9 @@ def advance(m: Machine, aim: tuple[int, int], beside: bool) -> int:
     found = path(goals, SEARCH_LIMIT, NEAR)
     if found is None:
         found = path(goals)
+    if found is None and shut["waste"]:
+        # Waste was in the way, and there is no way round it: cross.
+        found = path(goals, SEARCH_LIMIT, MARGIN, True)
     if found is None:
         wait(1)
         return NO_ROUTE
@@ -393,7 +468,7 @@ def go_to(p: tuple[int, int]) -> bool | None:
     took = 0
     while True:
         m = me()
-        if same(m.pos, aim):
+        if m.pos == aim:
             forget()
             return True
         if took >= STRIDE:
@@ -426,10 +501,11 @@ def approach(p: tuple[int, int]) -> bool | None:
     while True:
         m = me()
         here = m.pos
-        if same(here, aim):
+        gap = abs(here[0] - aim[0]) + abs(here[1] - aim[1])
+        if gap == 0:
             step_off()
             return False
-        if adjacent(here, aim):
+        if gap == 1:
             forget()
             return True
         if took >= STRIDE:

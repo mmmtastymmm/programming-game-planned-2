@@ -1,16 +1,21 @@
 # A starter bot. Each time round it takes the first job it finds:
 #
-#   1. Build. Carry ore to the team's building plans and unfinished sites,
+#   1. Waste. A printer makes waste as it prints, and stops when it is full
+#      of it. A bot or two take the waste out of a building that is half
+#      full and carry it to a landfill, a composter or an incinerator of
+#      the team's; with none of those, they dump it on open ground away
+#      from the base.
+#   2. Build. Carry ore to the team's building plans and unfinished sites,
 #      place the site once beside a plan, and take down a building under a
 #      plan to clear it.
-#   2. Wire and pipe. Lay the team's planned wire and then its planned
+#   3. Wire and pipe. Lay the team's planned wire and then its planned
 #      pipe, each costing a little ore a tile, and take up what is planned
 #      for removal.
-#   3. Ground. Bring a tile to the height the team planned for it: mine
+#   4. Ground. Bring a tile to the height the team planned for it: mine
 #      rock, dig it down, or fill it up with earth dug elsewhere.
-#   4. Paint. Carry out the team's paint and overlay plans: a color or a
+#   5. Paint. Carry out the team's paint and overlay plans: a color or a
 #      label, or a clear.
-#   5. Patrol. Walk straight until the map's edge or something in the way,
+#   6. Patrol. Walk straight until the map's edge or something in the way,
 #      turn, and go on, which uncovers the map as it goes.
 #
 # Everything a bot does runs its battery down, so before each job a bot
@@ -33,11 +38,11 @@
 #   act    actions that return True or False instead of raising
 #   nav    go_to and approach, which find a way round rock, cliffs and water
 #   share  splitting a list of jobs between bots
-#   jobs   build, wire, pipe, ground, paint, patrol and recharge, one step at
-#          a time
+#   jobs   waste, build, wire, pipe, ground, paint, patrol and recharge, one
+#          step at a time
 
 from jobs import low, recharge_step, build_step, wire_step, ground_step, mark_step
-from jobs import pipe_step, patrol_step
+from jobs import pipe_step, patrol_step, waste_step
 from nav import escape_step
 
 # Each bot sets off in a different direction, so they spread out.
@@ -47,6 +52,8 @@ while True:
     if escape_step():
         continue
     if low() and recharge_step(True):
+        continue
+    if waste_step():
         continue
     if build_step():
         continue
