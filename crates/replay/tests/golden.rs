@@ -17,7 +17,7 @@
 //! printers taking turns (Q42) all feed the hash; and, for power (Q62,
 //! Q63), a charger, a pylon and a tile of wire that join the two printers
 //! and the charger into one grid, and one bot that paces, so that
-//! inside the run's 540 ticks a battery falls to low power, the hook runs
+//! inside the run's 590 ticks a battery falls to low power, the hook runs
 //! and the bot recharges; and, for the ground and water (Q65, Q66), a
 //! hollow dug beside the lake, a pylon built in it, and a channel cut from
 //! the lake that floods the pylon until it dies of it, while the spring
@@ -29,10 +29,19 @@
 //! planned printer's site is full, under which they lay wire south from
 //! the base, build a tank, a pump beside the flooded hollow and a spout,
 //! join the spout to the tank with a tile of wire and of pipe, and dig a
-//! hollow that the spout then fills from the lake. The alive test
-//! asserts on what the match must have done, so a run that did nothing
-//! cannot score green.
+//! hollow that the spout then fills from the lake; and, for waste (Q69),
+//! a third program for the bots, deployed once the waterworks' sites are
+//! full, under which they build a landfill and an incinerator beside the
+//! first printer and a purifier between the tank and the second printer,
+//! one bot dumps a little of the second printer's waste in the channel,
+//! upstream of the pump, so that the purifier strains the lake's dirt
+//! out again, and another carries the rest of that printer's waste into
+//! the first until it clogs — which three bots beside it then empty,
+//! into the landfill, into the incinerator and onto the ground, where a
+//! bot walks through the heap. The alive test asserts on what the match
+//! must have done, so a run that did nothing cannot score green.
 
+use lang::Num;
 use replay::Replay;
 use sim::world::Model;
 use sim::{Command, CommandKind, Data, Map, PlanKind, TeamId, TilePos};
@@ -66,8 +75,9 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<String, sim::Bundle> {
 /// scenario's pump lifts a sink's worth from the hollow (Q67).
 ///
 /// The scenario is timed against this map tick by tick: the ids in
-/// `player/robots/bot.py` and `water/main.py`, and the ticks below, were
-/// found on it by hand, and what a bot sees changes how long it thinks.
+/// `player/robots/bot.py`, `water/main.py` and `waste/main.py`, and the
+/// ticks below, were found on it by hand, and what a bot sees changes
+/// how long it thinks.
 /// A change to the first map's ground is a change to all of them.
 fn fixture_map() -> String {
     let mut text = std::fs::read_to_string(data_dir().join("maps/first.toml")).expect("first map");
@@ -118,6 +128,26 @@ const WATER_PUMP: TilePos = TilePos::new(-10, -2);
 const WATER_LINE: TilePos = TilePos::new(-8, -2);
 const WATER_SPOUT: TilePos = TilePos::new(-7, -2);
 const WATER_HOLLOW: TilePos = TilePos::new(-6, -2);
+
+/// The tick the waste program and its plans are agreed for (Q69): two
+/// ticks after the tank's site, the waterworks' last, is full, at 487,
+/// which is when the bots next run out of anything to haul to. Nothing
+/// the waterworks still do wants a bot: the tank stands at 508, and the
+/// spout fills its hollow by itself.
+const WASTEWORKS: u64 = 489;
+/// The waste works (`waste/main.py`): a landfill north of the tile north
+/// of the first printer and an incinerator east of it, so that one bot
+/// on that tile, which the deposit is beside too, builds and fills them
+/// both; a purifier on the wire between the tank and the second
+/// printer, with a tile of pipe north of it, under the second printer's
+/// side, and one south of it, under the tank's; and the tile the bot
+/// that carries waste into the first printer dumps on, when it has
+/// taken it out again.
+const LANDFILL: TilePos = TilePos::new(-9, 6);
+const INCINERATOR: TilePos = TilePos::new(-8, 5);
+const PURIFIER: TilePos = TilePos::new(-9, 0);
+const WASTE_PIPE: [TilePos; 2] = [TilePos::new(-9, 1), TilePos::new(-9, -1)];
+const HEAP: TilePos = TilePos::new(-11, 4);
 
 /// The canonical golden scenario.
 fn golden_replay() -> Replay {
@@ -277,44 +307,82 @@ fn golden_replay() -> Replay {
             bundle: composed["spout"].clone(),
         },
     ));
-    let mut waterworks = composed["bot"].clone();
-    let main = std::fs::read_to_string(fixture_dir().join("water/main.py")).expect("water/main.py");
-    for (name, text) in &mut waterworks.files {
-        if name == "main.py" {
-            *text = main.clone();
+    // Each later program of the bots is the opening bundle with another
+    // `main.py`, so the hooks stay.
+    let with_main = |dir: &str| {
+        let mut bundle = composed["bot"].clone();
+        let path = fixture_dir().join(dir).join("main.py");
+        let main = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{dir}/main.py: {e}"));
+        for (name, text) in &mut bundle.files {
+            if name == "main.py" {
+                *text = main.clone();
+            }
         }
-    }
-    commands.push(Command::new(
-        WATERWORKS,
-        player,
-        0,
-        CommandKind::Deploy {
-            deployment: "bot".into(),
-            bundle: waterworks,
-        },
-    ));
-    let mut seq = 1u32;
-    let mut mark = |at: TilePos, plan: PlanKind, value: &str| {
+        bundle
+    };
+    // A program for `bot` and the plans it carries out, agreed for one
+    // tick: the deploy first, then each mark in turn.
+    let mut works = |tick: u64, dir: &str, marks: &[(TilePos, PlanKind, &str)]| {
         commands.push(Command::new(
-            WATERWORKS,
+            tick,
             player,
-            seq,
-            CommandKind::Mark {
-                at,
-                plan,
-                value: Some(value.into()),
+            0,
+            CommandKind::Deploy {
+                deployment: "bot".into(),
+                bundle: with_main(dir),
             },
         ));
-        seq = seq.saturating_add(1);
+        for (seq, (at, plan, value)) in (1u32..).zip(marks) {
+            commands.push(Command::new(
+                tick,
+                player,
+                seq,
+                CommandKind::Mark {
+                    at: *at,
+                    plan: *plan,
+                    value: Some((*value).into()),
+                },
+            ));
+        }
     };
-    for at in WATER_WIRE {
-        mark(at, PlanKind::Wire, "wire");
-    }
-    mark(WATER_LINE, PlanKind::Wire, "wire");
-    mark(WATER_LINE, PlanKind::Pipe, "pipe");
-    mark(WATER_TANK, PlanKind::Building, "tank");
-    mark(WATER_PUMP, PlanKind::Building, "pump");
-    mark(WATER_SPOUT, PlanKind::Building, "spout");
+    works(
+        WATERWORKS,
+        "water",
+        &[
+            (WATER_WIRE[0], PlanKind::Wire, "wire"),
+            (WATER_WIRE[1], PlanKind::Wire, "wire"),
+            (WATER_WIRE[2], PlanKind::Wire, "wire"),
+            (WATER_LINE, PlanKind::Wire, "wire"),
+            (WATER_LINE, PlanKind::Pipe, "pipe"),
+            (WATER_TANK, PlanKind::Building, "tank"),
+            (WATER_PUMP, PlanKind::Building, "pump"),
+            (WATER_SPOUT, PlanKind::Building, "spout"),
+        ],
+    );
+    // Waste (Q69): once the waterworks' sites are full the `bot`
+    // deployment is redeployed again, with the waste program and the
+    // plans that one carries out; and the player's purifier is given its
+    // program in the same tick, not at the start as its spout was, so
+    // that nothing of the match before that tick is other than it was.
+    let waste = [
+        (LANDFILL, PlanKind::Building, "landfill"),
+        (INCINERATOR, PlanKind::Building, "incinerator"),
+        (PURIFIER, PlanKind::Building, "purifier"),
+        (WASTE_PIPE[0], PlanKind::Pipe, "pipe"),
+        (WASTE_PIPE[1], PlanKind::Pipe, "pipe"),
+    ];
+    works(WASTEWORKS, "waste", &waste);
+    commands.push(Command::new(
+        WASTEWORKS,
+        player,
+        u32::try_from(waste.len())
+            .expect("a few marks")
+            .saturating_add(1),
+        CommandKind::Deploy {
+            deployment: "purifier".into(),
+            bundle: composed["purifier"].clone(),
+        },
+    ));
     // The Fool's script, tiles relative to its first start.
     let script =
         sim::script::Script::load(&data_dir().join("opposition/fool")).expect("the Fool's script");
@@ -345,7 +413,7 @@ fn golden_replay() -> Replay {
     Replay {
         map: map_text,
         commands,
-        ticks: 540,
+        ticks: 590,
         version: None,
         final_hash: None,
         team: None,
@@ -353,11 +421,13 @@ fn golden_replay() -> Replay {
 }
 
 /// The tick the golden scenario's `bot` redeploy to the guards is agreed
-/// for, of its 540: after the pacing bot has run its battery down to the
-/// low-power level and recharged, and the last of the planned buildings
-/// is on its way up — the waterworks' sites are full by about tick 487,
-/// and stand and pump by themselves from 505.
-const REDEPLOY: u64 = 500;
+/// for, of its 590: after the pacing bot has run its battery down to the
+/// low-power level and recharged, the waterworks stand and pump by
+/// themselves, and the waste program has done the last thing it is there
+/// for — the first printer clogs at 567, three bots empty it at 570, and
+/// the bot that walks through the heap one of them dumps is off it at
+/// 577. The print the clog held comes out at 580, under the guards.
+const REDEPLOY: u64 = 578;
 
 fn charger_plan(map: &Map) -> TilePos {
     let start = map.teams[0][0];
@@ -632,6 +702,359 @@ fn moving_seen(replay: &Replay) -> MovingSeen {
     seen
 }
 
+/// What the waste did (Q69; `docs/10`), seen tick by tick. An amount of
+/// waste a bot gave or took is one a bot beside the place lost or gained
+/// in that tick: nothing moves waste but a bot.
+struct WasteSeen {
+    /// The ticks the first printer ended clogged; whether its store was
+    /// then short of room for a tick's waste; the ticks its print had
+    /// left as it clogged; the ticks that print stood still, each the
+    /// tick after a clogged one; and whether it ever moved in such a
+    /// tick.
+    clogged: Vec<u64>,
+    full: bool,
+    stuck: u64,
+    held: u64,
+    ran: bool,
+    /// What each bot beside it took out of it while it was clogged.
+    emptied: Vec<Num>,
+    /// After the clog: the ticks its print counted down, and the tick a
+    /// bot it had been printing came out beside it.
+    resumed: u32,
+    came_out: Option<u64>,
+    /// Each tick the landfill's store rose: the tick, by how much, and
+    /// whether a bot beside it gave that.
+    kept: Vec<(u64, Num, bool)>,
+    /// The same of the incinerator; the ticks it stood and burned
+    /// nothing, and the ticks it burned its rate; and whether its
+    /// grid's generation was, on every one of them, what the grid's
+    /// other buildings make, and the incinerator's more as it burned.
+    fed: Vec<(u64, Num, bool)>,
+    cold: u32,
+    burned: u32,
+    generated: bool,
+    /// The tick waste first lay on the heap's tile, how much, whether a
+    /// bot beside it gave that, and whether the tile was wet.
+    heaped: Option<(u64, Num, bool, bool)>,
+    /// The tick of each bot-tick that ended on a tile holding waste, and
+    /// how many of them cost the bot exactly what waste underfoot takes;
+    /// and the bots that stood on such a tile and were later off it.
+    stood: Vec<u64>,
+    hurt: usize,
+    crossed: std::collections::BTreeSet<sim::EntityId>,
+    /// Each tick the dirt of the world rose — in the water on the tiles
+    /// and in the tanks together: the tick, the grains it rose by, the
+    /// grains of waste a bot beside the channel gave in that tick, and
+    /// whether the channel held dirt as it ended.
+    dissolved: Vec<(u64, u64, Num, bool)>,
+    /// The most dirt the channel and the hollow north of it ever held,
+    /// in grains.
+    channel: u32,
+    hollow: u32,
+    /// The purifier: the ticks it ended turned north; whether on every
+    /// one of them its network was the second printer's and not the
+    /// tank's; the ticks its store rose; whether its store or its tank
+    /// ever rose in a tick it ended turned nowhere; whether its store
+    /// ever rose by more than the dirt the tiles and the tanks lost in
+    /// that tick; and whether its tank ever held dirt.
+    turned: u32,
+    apart: bool,
+    strained: u32,
+    unturned: bool,
+    from_nothing: bool,
+    dirty: bool,
+}
+
+/// `a - b`, where the scenario never has it overflow.
+fn less(a: Num, b: Num) -> Num {
+    a.checked_sub(b).expect("in range")
+}
+
+/// The golden scenario stepped tick by tick for its waste.
+fn waste_seen(replay: &Replay) -> WasteSeen {
+    use std::collections::BTreeMap;
+    let data = Data::load().expect("data");
+    let mut sim = sim::Sim::new(Map::parse(&replay.map, &data).expect("map"));
+    let log = replay.log();
+    let player = TeamId(0);
+    let grains = Num::from_int(i128::from(data.world.waste.grains)).expect("grains");
+    let damage = data.world.waste.damage;
+    let print_waste = data.model("printer").print_waste;
+    let burn = data.model("incinerator").burn_rate;
+    let first = sim
+        .world
+        .machines
+        .values()
+        .find(|m| m.team == player && m.model == Model::Printer)
+        .expect("the map's printer")
+        .id;
+    let waste = |held: &BTreeMap<String, Num>| held.get("waste").copied().unwrap_or(Num::ZERO);
+    let index = |sim: &sim::Sim, at: TilePos| sim.world.tile_index(at).expect("on the map");
+    let (heap, channel, hollow) = (index(&sim, HEAP), index(&sim, CHANNEL), index(&sim, HOLLOW));
+    // The dirt of the world, but for what a purifier's tank holds, which
+    // is asserted to be none.
+    let dirt = |w: &sim::World| -> u64 {
+        let tiles = w.tiles.iter().map(|t| u64::from(t.dirt));
+        let tanks = w
+            .machines
+            .values()
+            .filter(|m| m.model != Model::Purifier)
+            .map(|m| u64::from(m.dirt));
+        tiles.chain(tanks).fold(0, u64::saturating_add)
+    };
+    let mut seen = WasteSeen {
+        clogged: Vec::new(),
+        full: true,
+        stuck: 0,
+        held: 0,
+        ran: false,
+        emptied: Vec::new(),
+        resumed: 0,
+        came_out: None,
+        kept: Vec::new(),
+        fed: Vec::new(),
+        cold: 0,
+        burned: 0,
+        generated: true,
+        heaped: None,
+        stood: Vec::new(),
+        hurt: 0,
+        crossed: Default::default(),
+        dissolved: Vec::new(),
+        channel: 0,
+        hollow: 0,
+        turned: 0,
+        apart: true,
+        strained: 0,
+        unturned: false,
+        from_nothing: false,
+        dirty: false,
+    };
+    // As the tick before left them: each player bot's tile, load of
+    // waste and health; each building's store of waste; the first
+    // printer's print and whether it was clogged; the purifier's tank;
+    // the heap; and the dirt of the world.
+    let mut bots: BTreeMap<sim::EntityId, (TilePos, Num, Num)> = BTreeMap::new();
+    let mut stores: BTreeMap<sim::EntityId, Num> = BTreeMap::new();
+    let (mut printing, mut was_clogged) = (0u64, false);
+    let mut passed = 0u32;
+    let mut lying = Num::ZERO;
+    let mut dirt_was = dirt(&sim.world);
+    let mut on_waste: std::collections::BTreeSet<sim::EntityId> = Default::default();
+    for tick in 1..=replay.ticks {
+        let mut commands = if tick == 1 {
+            log.sets_for(0)
+        } else {
+            Vec::new()
+        };
+        commands.extend(log.sets_for(tick));
+        sim.step(&commands, &[]);
+        let w = &sim.world;
+        let now: BTreeMap<sim::EntityId, (TilePos, Num, Num)> = w
+            .machines
+            .values()
+            .filter(|m| m.team == player && m.model == Model::Bot)
+            .map(|m| (m.id, (m.pos, waste(&m.load), m.health)))
+            .collect();
+        // What each bot's load of waste fell by in this tick, and rose
+        // by, with where the bot ended it.
+        let moved = |gave: bool| -> Vec<(TilePos, Num)> {
+            now.iter()
+                .filter_map(|(id, (pos, load, _))| {
+                    let (_, was, _) = bots.get(id)?;
+                    let by = if gave {
+                        less(*was, *load)
+                    } else {
+                        less(*load, *was)
+                    };
+                    (by > Num::ZERO).then_some((*pos, by))
+                })
+                .collect()
+        };
+        let (gave, took) = (moved(true), moved(false));
+        let gave_at = |at: TilePos, amount: Num| {
+            gave.iter()
+                .any(|(pos, by)| (*pos == at || pos.is_adjacent(at)) && *by == amount)
+        };
+        let store = |id: sim::EntityId| stores.get(&id).copied().unwrap_or(Num::ZERO);
+
+        // The first printer.
+        let p = &w.machines[&first];
+        let held = waste(&p.store);
+        if p.clogged {
+            if seen.clogged.is_empty() {
+                seen.stuck = p.printing;
+            }
+            seen.clogged.push(tick);
+            seen.full &= less(waste(&p.store_capacity), held) < print_waste;
+        }
+        if was_clogged {
+            if p.printing == printing && printing > 0 {
+                seen.held = seen.held.saturating_add(1);
+            } else {
+                seen.ran = true;
+            }
+            if held < store(first) {
+                seen.emptied.extend(
+                    took.iter()
+                        .filter(|(pos, _)| pos.is_adjacent(p.pos))
+                        .map(|(_, by)| *by),
+                );
+            }
+        } else if !seen.clogged.is_empty() {
+            if p.printing.saturating_add(1) == printing {
+                seen.resumed = seen.resumed.saturating_add(1);
+            }
+            let printed = now
+                .iter()
+                .any(|(id, (pos, ..))| !bots.contains_key(id) && pos.is_adjacent(p.pos));
+            if printing == 1 && printed && seen.came_out.is_none() {
+                seen.came_out = Some(tick);
+            }
+        }
+        (printing, was_clogged) = (p.printing, p.clogged);
+
+        // The landfill and the incinerator.
+        let of = |model: Model| {
+            w.machines
+                .values()
+                .find(|m| m.team == player && m.model == model)
+        };
+        if let Some(m) = of(Model::Landfill) {
+            let (was, held) = (store(m.id), waste(&m.store));
+            if held > was {
+                let by = less(held, was);
+                seen.kept.push((tick, by, gave_at(m.pos, by)));
+            }
+        }
+        if let Some(m) = of(Model::Incinerator) {
+            let (was, held) = (store(m.id), waste(&m.store));
+            // What it was fed, if anything: what a bot beside it gave
+            // that accounts for its store, burning or not.
+            let fed = gave.iter().find(|(pos, by)| {
+                let with = was.checked_add(*by).expect("in range");
+                pos.is_adjacent(m.pos) && (with == held || less(with, burn) == held)
+            });
+            let with = fed.map_or(was, |(_, by)| was.checked_add(*by).expect("in range"));
+            let burning = with > held && less(with, held) == burn;
+            if let Some((_, by)) = fed {
+                seen.fed.push((tick, *by, true));
+            } else if held > was {
+                seen.fed.push((tick, less(held, was), false));
+            }
+            if burning {
+                seen.burned = seen.burned.saturating_add(1);
+            } else {
+                seen.cold = seen.cold.saturating_add(1);
+            }
+            let others = w
+                .machines
+                .values()
+                .filter(|o| o.team == player && o.is_building() && o.model != Model::Site)
+                .filter(|o| o.grid == m.grid && o.id != m.id && !o.flooded)
+                .fold(Num::ZERO, |sum, o| {
+                    sum.checked_add(data.model(o.model.name()).generation)
+                        .expect("in range")
+                });
+            let own = if burning {
+                data.model("incinerator").generation
+            } else {
+                Num::ZERO
+            };
+            let figures = w.teams[&player]
+                .grids
+                .iter()
+                .find(|g| Some(g.grid) == m.grid);
+            seen.generated &=
+                figures.is_some_and(|g| g.generation == others.checked_add(own).expect("in range"));
+        }
+
+        // The heap, and bots on waste.
+        let on_heap = w.tiles[heap].waste;
+        if on_heap > lying && seen.heaped.is_none() {
+            let by = less(on_heap, lying);
+            seen.heaped = Some((tick, by, gave_at(HEAP, by), w.is_wet(heap)));
+        }
+        lying = on_heap;
+        let mut standing = std::collections::BTreeSet::new();
+        for (id, (pos, _, health)) in &now {
+            if w.tile(*pos).expect("on the map").waste <= Num::ZERO {
+                continue;
+            }
+            standing.insert(*id);
+            seen.stood.push(tick);
+            if bots
+                .get(id)
+                .is_some_and(|(.., was)| less(*was, *health) == damage)
+            {
+                seen.hurt = seen.hurt.saturating_add(1);
+            }
+        }
+        seen.crossed.extend(
+            on_waste
+                .iter()
+                .filter(|id| now.contains_key(id) && !standing.contains(id)),
+        );
+        on_waste.extend(standing);
+
+        // Dirt.
+        let dirt_now = dirt(w);
+        if dirt_now > dirt_was {
+            let by = gave
+                .iter()
+                .filter(|(pos, _)| pos.is_adjacent(CHANNEL))
+                .fold(Num::ZERO, |sum, (_, by)| {
+                    sum.checked_add(*by).expect("in range")
+                });
+            seen.dissolved.push((
+                tick,
+                dirt_now.saturating_sub(dirt_was),
+                by.checked_mul(grains).expect("in range"),
+                w.tiles[channel].dirt > 0,
+            ));
+        }
+        seen.channel = seen.channel.max(w.tiles[channel].dirt);
+        seen.hollow = seen.hollow.max(w.tiles[hollow].dirt);
+
+        // The purifier.
+        if let Some(m) = of(Model::Purifier) {
+            let (was, held) = (store(m.id), waste(&m.store));
+            let rose = held > was;
+            if m.pouring == Some(sim::map::Dir::N) {
+                seen.turned = seen.turned.saturating_add(1);
+                let second = w
+                    .machines
+                    .values()
+                    .find(|o| o.team == player && o.model == Model::Printer && o.id != first);
+                let tank = of(Model::Tank);
+                seen.apart &= m.network.is_some()
+                    && second.is_some_and(|o| o.network == m.network)
+                    && tank.is_some_and(|o| o.network.is_some() && o.network != m.network);
+            } else if rose || m.water > passed {
+                seen.unturned = true;
+            }
+            if rose {
+                seen.strained = seen.strained.saturating_add(1);
+                let lost = Num::from_int(i128::from(dirt_was.saturating_sub(dirt_now)));
+                let strained = less(held, was).checked_mul(grains).expect("in range");
+                seen.from_nothing |= lost.is_ok_and(|lost| strained > lost);
+            }
+            seen.dirty |= m.dirt > 0;
+            passed = m.water;
+        }
+        dirt_was = dirt_now;
+
+        bots = now;
+        stores = w
+            .machines
+            .values()
+            .filter(|m| m.team == player && m.is_building())
+            .map(|m| (m.id, waste(&m.store)))
+            .collect();
+    }
+    seen
+}
+
 fn hashes_to_text(hashes: &[u64]) -> String {
     hashes.iter().map(|h| format!("{h:016x}\n")).collect()
 }
@@ -679,7 +1102,7 @@ fn golden_scenario_is_alive() {
     // fail here, not agree with itself.
     assert_eq!(
         run.hashes.len(),
-        540,
+        590,
         "the match ended early: {:?}",
         run.sim.ended()
     );
@@ -770,6 +1193,37 @@ fn golden_scenario_is_alive() {
     );
     assert!(w.plans(player, wire_plan(&w.map)).is_none());
     let first = printers.iter().min().copied().map(sim::EntityId);
+    // Nothing the bots began is left half built: a site is on no grid,
+    // and the loop below would say only that.
+    let sites: Vec<_> = of(Model::Site)
+        .iter()
+        .map(|m| (m.becomes.map(Model::name), m.pos))
+        .collect();
+    assert!(sites.is_empty(), "left as sites: {sites:?}");
+    // And every plan the scenario marks for a building, a wire, a pipe
+    // or the ground was carried out: the blocks below say what stands
+    // where, and this says which plan was left when one was.
+    let left: Vec<_> = replay
+        .commands
+        .iter()
+        .filter_map(|c| match &c.kind {
+            CommandKind::Mark { at, plan, .. } if c.sender == player => {
+                let open = w.plans(player, *at).is_some_and(|p| match plan {
+                    PlanKind::Building => p.building.is_some(),
+                    PlanKind::Wire => p.wire.is_some(),
+                    PlanKind::Pipe => p.pipe.is_some(),
+                    PlanKind::Ground => p.ground.is_some(),
+                    _ => false,
+                });
+                open.then_some((plan.name(), *at))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        left.is_empty(),
+        "plans the bots never carried out: {left:?}"
+    );
     for m in w
         .machines
         .values()
@@ -978,9 +1432,14 @@ fn golden_scenario_is_alive() {
     // from the filled tile to the dug one, and lost a level's damage for
     // it in that tick; a bot reached full pace; and before the redeploy
     // one bonk put a bot onward, one that was picking, and ended its pick
-    // with nothing picked. The redeploy's guards all walk west, and bonk
-    // one another: every bot a bonk put onward had its action ended, and
-    // no bot was put onward by a bonk nobody heard begin.
+    // with nothing picked. The redeploy's guards all walk west. While the
+    // run was 540 ticks and the redeploy at 500 they bonked one another
+    // on the way; at 578 a guard has some twenty-eight machines of its
+    // team to look over for a target, its turn no longer fits in a tick,
+    // and so it never keeps its pace and bonks nothing. The two
+    // assertions below stand as they were, for any bot a bonk does put
+    // onward: its action was ended, and no bot was put onward by a bonk
+    // nobody heard begin.
     let moved = moving_seen(&replay);
     let bot = w.data.model("bot");
     assert_eq!(
@@ -1011,6 +1470,281 @@ fn golden_scenario_is_alive() {
         "{} bonks were heard and {} bots put onward",
         moved.bonks,
         moved.shoved.len()
+    );
+    // Waste (Q69; `docs/10`). Under the waste program the bots built a
+    // landfill, an incinerator and a purifier, one of each and where
+    // they were planned, and laid the two tiles of pipe; the loop above
+    // has found each on the one grid and powered, and every plan of it
+    // is done with.
+    for (model, at) in [
+        (Model::Landfill, LANDFILL),
+        (Model::Incinerator, INCINERATOR),
+        (Model::Purifier, PURIFIER),
+    ] {
+        let built = of(model);
+        assert_eq!(
+            built.len(),
+            1,
+            "the planned {} was never built",
+            model.name()
+        );
+        assert_eq!(built[0].pos, at);
+        assert!(w.plans(player, at).is_none());
+    }
+    for at in WASTE_PIPE {
+        assert!(w.has_pipe(player, at), "no pipe at {at:?}");
+        assert!(w.plans(player, at).is_none());
+    }
+    let (landfill, incinerator, purifier) = (
+        of(Model::Landfill)[0],
+        of(Model::Incinerator)[0],
+        of(Model::Purifier)[0],
+    );
+    assert!(landfill.program.is_none(), "a landfill runs no program");
+    let held = |m: &sim::world::Machine| m.store.get("waste").copied().unwrap_or(Num::ZERO);
+    let sum = |amounts: &[Num]| {
+        amounts
+            .iter()
+            .fold(Num::ZERO, |sum, a| sum.checked_add(*a).expect("in range"))
+    };
+    let wasted = waste_seen(&replay);
+    // The first printer clogged, once, under the waste program: a bot
+    // had carried the second printer's waste into it until its store
+    // had no room for a tick's more. Its print, which was running,
+    // stood still for as long.
+    let mut both = of(Model::Printer);
+    both.sort_by_key(|m| m.id);
+    let (clogger, second) = (both[0], both[1]);
+    let capacity = clogger.store_capacity["waste"];
+    assert!(
+        !wasted.clogged.is_empty(),
+        "the first printer never clogged: it ends holding {} of waste, of {}",
+        held(clogger).to_decimal(),
+        capacity.to_decimal()
+    );
+    assert!(
+        wasted
+            .clogged
+            .windows(2)
+            .all(|t| t[1] == t[0].saturating_add(1))
+            && wasted.clogged.iter().all(|t| *t < REDEPLOY),
+        "the first printer was clogged on the ticks {:?}: more than once, or for the guards to find",
+        wasted.clogged
+    );
+    assert!(
+        wasted.full,
+        "the first printer was clogged with room in its store"
+    );
+    assert!(
+        wasted.stuck > 0 && wasted.held == wasted.clogged.len() as u64 && !wasted.ran,
+        "a clogged printer's print holds: with {} ticks left it stood still on {} ticks of the {} it was clogged for, and it moved on another: {}",
+        wasted.stuck,
+        wasted.held,
+        wasted.clogged.len(),
+        wasted.ran
+    );
+    // Three bots beside it emptied it, taking between them all it held,
+    // and it printed again: its print counted down, and the bot came
+    // out as late as the clog had held it.
+    assert_eq!(
+        (wasted.emptied.len(), sum(&wasted.emptied)),
+        (3, capacity),
+        "what the bots beside the clogged printer took out of it: {:?}",
+        wasted.emptied
+    );
+    assert!(
+        !clogger.clogged && held(clogger) < capacity,
+        "the first printer ends clogged"
+    );
+    assert!(
+        wasted.resumed > 0,
+        "the emptied printer's print never counted down again"
+    );
+    assert_eq!(
+        wasted.came_out,
+        wasted
+            .clogged
+            .first()
+            .map(|t| t.saturating_add(wasted.stuck).saturating_add(wasted.held)),
+        "the tick the print the clog held came out as a bot, and the tick it was due with the ticks it was held"
+    );
+    // One of the three put its load in the landfill, which keeps it.
+    let cleared = wasted.clogged.last().copied().unwrap_or(u64::MAX);
+    assert_eq!(
+        wasted.kept.len(),
+        1,
+        "the ticks the landfill's store rose, as (tick, by how much, whether a bot beside it gave that): {:?}",
+        wasted.kept
+    );
+    let (tick, by, given) = wasted.kept[0];
+    assert!(
+        given && tick > cleared && by == held(landfill),
+        "the landfill took {} at tick {tick}, from a bot: {given}; the clog ended at {cleared}, and it ends holding {}",
+        by.to_decimal(),
+        held(landfill).to_decimal()
+    );
+    // Another fed the incinerator. It had stood cold, generating
+    // nothing; fed, it burned its rate a tick and its grid's generation
+    // was its own the higher on each tick it did, and on no other.
+    let row = w.data.model("incinerator");
+    assert_eq!(
+        wasted.fed.len(),
+        1,
+        "the ticks the incinerator was fed, as (tick, how much, whether a bot beside it gave that): {:?}",
+        wasted.fed
+    );
+    let (tick, fed, given) = wasted.fed[0];
+    assert!(
+        given && tick > cleared,
+        "the incinerator was fed {} at tick {tick}, by a bot: {given}; the clog ended at {cleared}",
+        fed.to_decimal()
+    );
+    assert!(
+        wasted.cold > 0 && wasted.burned >= 10,
+        "the incinerator stood cold on {} ticks and burned on {}",
+        wasted.cold,
+        wasted.burned
+    );
+    assert!(
+        wasted.generated,
+        "the incinerator's grid did not generate what its other buildings make, and the incinerator's more on the ticks it burned"
+    );
+    let burned = Num::from_int(i128::from(wasted.burned))
+        .and_then(|ticks| ticks.checked_mul(row.burn_rate))
+        .and_then(|burned| burned.checked_add(held(incinerator)))
+        .expect("in range");
+    assert_eq!(
+        burned, fed,
+        "what the incinerator burned and what it has left, and what it was fed"
+    );
+    // And the third, the carrier, dumped its load on the ground, where
+    // it lies still: on dry ground it goes nowhere, and nothing is
+    // built on it. The bots that stood on it lost what waste underfoot
+    // takes on every tick they did, and at least one walked on.
+    let (tick, by, given, in_water) = wasted.heaped.expect("no waste was ever dumped on the heap");
+    assert!(
+        given && !in_water && tick > cleared && tick < REDEPLOY,
+        "{} lay on the heap at tick {tick}: dumped by a bot, {given}; on a wet tile, {in_water}; the clog ended at {cleared}",
+        by.to_decimal()
+    );
+    assert_eq!(
+        tile_at(w, HEAP).waste,
+        by,
+        "what lies on the heap, and what was dumped there"
+    );
+    assert!(!w.buildable(HEAP), "the heap's tile is buildable");
+    assert!(
+        wasted.stood.first().is_some_and(|t| *t < REDEPLOY),
+        "no bot stood on waste under the waste program; the ticks bots ended on a tile holding it: {:?}",
+        wasted.stood
+    );
+    assert_eq!(
+        wasted.hurt,
+        wasted.stood.len(),
+        "the bot-ticks that cost what waste underfoot takes, and the bot-ticks that ended on a tile holding it"
+    );
+    assert!(
+        !wasted.crossed.is_empty(),
+        "no bot walked through the heap and off it"
+    );
+    // The fouled lake. Before any of that a bot dumped a little of the
+    // second printer's waste in the channel: it dissolved, all of it and
+    // in that tick, but for what broke down in it; nothing made dirt
+    // before or since; and the dirt went with the water, north into the
+    // hollow, which the pump lifts from.
+    assert!(
+        !wasted.dissolved.is_empty(),
+        "no waste ever dissolved: the dirt of the world never rose, and {} lies in the channel",
+        tile_at(w, CHANNEL).waste.to_decimal()
+    );
+    assert_eq!(
+        wasted.dissolved.len(),
+        1,
+        "the ticks the dirt of the world rose, as (tick, grains, grains a bot beside the channel dumped, whether the channel was then dirty): {:?}",
+        wasted.dissolved
+    );
+    let (tick, rose, dumped, dirty) = wasted.dissolved[0];
+    let rose = Num::from_int(i128::from(rose)).expect("in range");
+    let nine_tenths = dumped
+        .checked_mul(Num::from_int(9).expect("nine"))
+        .and_then(|n| n.checked_div(Num::from_int(10).expect("ten")))
+        .expect("in range");
+    assert!(
+        dirty && dumped > Num::ZERO && rose <= dumped && rose >= nine_tenths,
+        "at tick {tick} the world's dirt rose by {} grains, a bot beside the channel had dumped {}, and the channel was dirty: {dirty}",
+        rose.to_decimal(),
+        dumped.to_decimal()
+    );
+    assert!(tick < cleared, "the lake was fouled after the clog");
+    let channel = tile_at(w, CHANNEL);
+    assert!(
+        channel.water >= wet && channel.waste == Num::ZERO,
+        "waste lies in the channel undissolved, or the channel is dry"
+    );
+    assert!(
+        wasted.channel > 0 && wasted.hollow > 0,
+        "the most dirt the channel held was {} grains and the hollow north of it {}: it never moved",
+        wasted.channel,
+        wasted.hollow
+    );
+    // The purifier. Its program turned it north, and from then on the
+    // two sides of it were two networks: the waterworks behind it, and
+    // in front the second printer, whose network it is a tank of. It
+    // passed water only while it was turned, and the dirt of that water
+    // is waste in its store — never more than the tiles and the tanks
+    // had just lost, so it came through the pump — and its own tank is
+    // clean.
+    assert_eq!(
+        purifier.pouring,
+        Some(sim::map::Dir::N),
+        "the purifier's program never turned it"
+    );
+    assert!(
+        wasted.turned > 0 && wasted.apart,
+        "the purifier was turned north on {} ticks, and on every one its network was the second printer's and not the tank's: {}",
+        wasted.turned,
+        wasted.apart
+    );
+    assert_eq!(purifier.network, second.network, "the purifier's network");
+    assert_ne!(purifier.network, label, "one network across the purifier");
+    assert_eq!(tank.network, label);
+    let front = w.teams[&player]
+        .networks
+        .iter()
+        .find(|n| Some(n.network) == purifier.network)
+        .expect("the figures of the network in front of the purifier");
+    let rows = (w.data.model("printer"), w.data.model("purifier"));
+    assert_eq!(
+        (front.supply, front.capacity, front.stored),
+        (
+            0,
+            u64::from(rows.0.tank).saturating_add(u64::from(rows.1.tank)),
+            u64::from(purifier.water)
+        ),
+        "the supply, capacity and stored water of the network in front of the purifier"
+    );
+    assert!(
+        purifier.water > 0 && !wasted.unturned,
+        "the purifier holds {} parts of water, and passed water while turned nowhere: {}",
+        purifier.water,
+        wasted.unturned
+    );
+    assert!(
+        wasted.strained > 0 && held(purifier) > Num::ZERO,
+        "the purifier's store rose on {} ticks, and it ends holding {}",
+        wasted.strained,
+        held(purifier).to_decimal()
+    );
+    assert!(
+        !wasted.from_nothing
+            && held(purifier)
+                .checked_mul(Num::from_int(i128::from(w.data.world.waste.grains)).expect("grains"))
+                .is_ok_and(|strained| strained <= dumped),
+        "the purifier strained out more dirt than the water had lost, or than was ever dumped"
+    );
+    assert!(
+        !wasted.dirty && purifier.dirt == 0,
+        "the purifier's tank holds dirt"
     );
     let remembered = w.teams[&TeamId(0)]
         .memory

@@ -287,6 +287,103 @@
             ),
         ),
         (
+            tick: 489,
+            sender: (0),
+            seq: 0,
+            kind: Deploy(
+                deployment: "bot",
+                bundle: (
+                    files: [
+                        ("main.py", "# The fixture\'s waste program (Q69; docs/10), deployed to `bot` once the\n# waterworks\' last site is full. A printer makes waste while it prints\n# and is clogged when its store is full, which one printer alone takes\n# five hundred ticks of printing to come to; so here a bot carries the\n# second printer\'s waste to the first, which clogs inside the run, and\n# three bots standing by it then empty it: one into a landfill, one into\n# an incinerator, and the carrier onto the ground, where another bot\n# walks through the heap. Before that, one bot takes a little of the\n# second printer\'s waste south and dumps it in the channel by the lake,\n# upstream of the pump, as a purifier goes up between the waterworks\n# and the second printer.\n#\n# What a bot is and where it works are read once, as in water/main.py,\n# and the low-power hook is the one bot.py had. The ground by the two\n# printers is narrow, so no bot here looks for a way round another:\n# each has a way of its own, a tile at a time, and waits when the next\n# tile is taken.\nCAPACITY = 10\nFIRST = (-9, 4)\nSECOND = (-9, 2)\n# The carrier\'s two ends: west of each printer, where it touches no\n# other building, so that what it picks is the second printer\'s and\n# what it drops goes into the first; and the tile between, where it\n# stands when it is done. It leaves the second printer\'s waste to lie\n# until there is a load of it, and once the first has room for less\n# than a load it waits beside that one. The load was found by hand: at\n# this much the last of them fills the first printer to its brim.\nTAKE = (-10, 2)\nGIVE = (-10, 4)\nCLEAR = (-10, 3)\nLOAD = 0.32\nFULL = 10\n# The heap: where the carrier dumps what it took from the clogged\n# printer, and west of it, where the walker waits for one.\nHEAP = (-11, 4)\nWEST = (-12, 4)\n# The keeper stands north of the first printer, beside the deposit, the\n# landfill\'s site and the incinerator\'s, and so fills both without a\n# step; and the burner east of it, where it was printed, beside the\n# incinerator.\nKEEP = (-9, 5)\nLANDFILL = (-9, 6)\nINCINERATOR = (-8, 5)\n# The purifier, on the wire the waterworks laid; the tile west of it,\n# where a bot stands to build and fill it; and the two tiles of pipe,\n# from the tank to it and from it to the second printer, each with the\n# bot that lays it and the tile west of it that bot lays it from.\nPURIFIER = (-9, 0)\nGAP = (-10, 0)\nPIPES = {22: ((-9, -1), (-10, -1)), 27: ((-9, 1), (-10, 1))}\n# The channel between the lake and the hollow the pump lifts from, the\n# bank east of it, and south of the second printer, where a bot touches\n# that printer alone; it takes what lies there once the carrier has been\n# and there is this much again, and dumps it when the purifier is this\n# many ticks from built.\nCHANNEL = (-10, -4)\nBANK = (-9, -4)\nSOUTH = (-9, 1)\nLITTLE = 0.2\nNEARLY = 4\nME = me().id\nKEEPER = ME == 12\nBURNER = ME == 40\nCARRIER = ME == 14\nFOULER = ME == 41\nWALKER = ME == 8\n# Each bot\'s way: the tiles it makes for in turn, along the row and\n# then the column. Those with ore for the purifier, and the layer of the\n# northern pipe, go down the column west of the printers, east to the\n# pipe\'s tile, south to the gap and out of it west, and nothing comes\n# the other way. A bot not named here was printed since, beside a\n# printer: it goes west along its row to the map\'s edge, so that the\n# tile it appeared on is free for the next.\nWAYS = {\n    3: [(-12, -2)],\n    5: [(-11, 1), (-10, 1), GAP, (-12, -1)],\n    8: [(-11, 1), (-10, 1), GAP, (-12, 0), WEST, HEAP, (-11, 5)],\n    12: [KEEP],\n    19: [(-8, 0)],\n    20: [(-11, 1), (-10, 1), GAP, (-11, 0)],\n    22: [(-10, -1), (-7, -1)],\n    24: [],\n    27: [(-11, 1), (-10, 1), GAP, (-12, 0)],\n    40: [],\n    41: [SOUTH, (-10, -1), (-8, -4), BANK],\n}\nWAY = WAYS.get(ME, [(-12, me().pos[1])])\nstate = {\"leg\": 0, \"deliver\": me().load[\"ore\"] >= CAPACITY, \"clogged\": False, \"emptied\": False, \"fouled\": False}\n\n\ndef wants(p):\n    # water/main.py\'s: the model planned on `p`, or \"site\" for its site\n    # while that is short of ore, or None once it is full or built.\n    t = tile(p[0], p[1])\n    kind = t.plans[\"building\"]\n    if kind is not None:\n        return kind\n    b = t.building\n    if b is not None and b.model == \"site\" and b.busy != \"build\":\n        return \"site\"\n    return None\n\n\ndef go(pos, p, pace):\n    # A step toward `p`, along the row and then the column, or a tick\'s\n    # wait when the tile is taken; False once there. A bot with pace\n    # would bonk a bot standing in its way, so it looks first: `see`\n    # gives the nearest first, and so the tiles beside it before any\n    # other.\n    x = pos[0]\n    y = pos[1]\n    if x != p[0]:\n        d = \"e\" if p[0] > x else \"w\"\n        x += 1 if p[0] > x else -1\n    elif y != p[1]:\n        d = \"n\" if p[1] > y else \"s\"\n        y += 1 if p[1] > y else -1\n    else:\n        return False\n    if pace > 0:\n        for m in see():\n            q = m.pos\n            if q[0] == x and q[1] == y:\n                wait(1)\n                return True\n            if abs(q[0] - pos[0]) + abs(q[1] - pos[1]) > 1:\n                break\n    try:\n        move(d)\n    except ValueError:\n        wait(1)\n    return True\n\n\ndef follow(pos, pace):\n    # A step along this bot\'s way; False at its end.\n    i = state[\"leg\"]\n    while i < len(WAY) and pos[0] == WAY[i][0] and pos[1] == WAY[i][1]:\n        i += 1\n    state[\"leg\"] = i\n    return i < len(WAY) and go(pos, WAY[i], pace)\n\n\ndef empty():\n    # Take waste from the first printer, once.\n    state[\"emptied\"] = True\n    pick(\"waste\")\n    log(\"emptied\", me().load[\"waste\"], \"left\", tile(FIRST[0], FIRST[1]).building.store[\"waste\"])\n\n\ndef carry(pos, m):\n    waste = m.load[\"waste\"]\n    first = tile(FIRST[0], FIRST[1]).building\n    if first.clogged:\n        state[\"clogged\"] = True\n    if state[\"clogged\"]:\n        # No more goes into it: with the keeper and the burner the\n        # carrier takes what it holds, and dumps its share on the ground.\n        if state[\"emptied\"] and waste <= 0:\n            # Done: it stands clear, so that the print the clog held\n            # has a tile to come out on.\n            if not go(pos, CLEAR, m.pace):\n                wait(5)\n            return\n        if go(pos, GIVE, m.pace):\n            return\n        try:\n            if not state[\"emptied\"]:\n                empty()\n            else:\n                dump(\"waste\", HEAP[0], HEAP[1])\n                log(\"dumped\", tile(HEAP[0], HEAP[1]).waste)\n        except ValueError:\n            wait(1)\n        return\n    if waste > 0:\n        if go(pos, GIVE, m.pace):\n            return\n        try:\n            drop(\"waste\")\n            log(\"carried, first holds\", tile(FIRST[0], FIRST[1]).building.store[\"waste\"])\n        except ValueError:\n            wait(1)\n        return\n    if FULL - first.store[\"waste\"] < LOAD:\n        # The first printer has room for less than a load: wait beside\n        # it for it to clog.\n        if not go(pos, GIVE, m.pace):\n            wait(1)\n        return\n    if go(pos, TAKE, m.pace):\n        return\n    try:\n        if tile(SECOND[0], SECOND[1]).building.store[\"waste\"] < LOAD:\n            wait(1)\n        else:\n            pick(\"waste\")\n    except ValueError:\n        wait(1)\n\n\ndef keep(load, own, model):\n    # Beside the first printer and `own`, once that stands: take waste\n    # from the printer when it has clogged, and put it in `own`.\n    b = tile(own[0], own[1]).building\n    if b is None or b.model != model:\n        return False\n    try:\n        if load[\"waste\"] > 0:\n            drop(\"waste\")\n            log(\"kept\", tile(own[0], own[1]).building.store[\"waste\"])\n        elif not state[\"emptied\"] and tile(FIRST[0], FIRST[1]).building.clogged:\n            empty()\n        else:\n            wait(1)\n    except ValueError:\n        wait(1)\n    return True\n\n\ndef build_both(load):\n    # The landfill\'s site and the incinerator\'s, placed and filled from\n    # the deposit without a step: a drop goes into the emptier.\n    short = False\n    for site in [LANDFILL, INCINERATOR]:\n        kind = wants(site)\n        if kind == \"site\":\n            short = True\n        elif kind is not None:\n            try:\n                build(kind, site[0], site[1])\n                log(\"waste site\", kind)\n            except ValueError:\n                wait(1)\n            return True\n    if not short:\n        return False\n    if load[\"ore\"] >= CAPACITY:\n        state[\"deliver\"] = True\n    elif load[\"ore\"] <= 0:\n        state[\"deliver\"] = False\n    try:\n        if state[\"deliver\"]:\n            drop(\"ore\")\n        else:\n            pick(\"ore\")\n    except ValueError:\n        wait(1)\n    return True\n\n\ndef foul(pos, waste):\n    # South of the second printer, take a little of its waste; on the\n    # bank, dump it in the channel.\n    if waste <= 0 and pos[0] == SOUTH[0] and pos[1] == SOUTH[1]:\n        held = tile(SECOND[0], SECOND[1]).building.store[\"waste\"]\n        try:\n            if held < LITTLE or held >= LOAD:\n                wait(1)\n            else:\n                pick(\"waste\")\n        except ValueError:\n            wait(1)\n        return True\n    if waste > 0 and pos[0] == BANK[0] and pos[1] == BANK[1]:\n        b = tile(PURIFIER[0], PURIFIER[1]).building\n        try:\n            if b is None or (b.model == \"site\" and (b.busy != \"build\" or b.progress > NEARLY)):\n                wait(1)\n            else:\n                dump(\"waste\", CHANNEL[0], CHANNEL[1])\n                state[\"fouled\"] = True\n                log(\"fouled with\", waste)\n        except ValueError:\n            wait(1)\n        return True\n    return False\n\n\ndef work(pos, m):\n    # What this bot has to do on the tile it stands on, if anything.\n    if ME in PIPES:\n        at = PIPES[ME][0]\n        stand = PIPES[ME][1]\n        if pos[0] == stand[0] and pos[1] == stand[1] and tile(at[0], at[1]).plans[\"pipe\"]:\n            try:\n                pipe(at[0], at[1])\n                log(\"waste piped\", at[1])\n            except ValueError:\n                wait(1)\n            return True\n    if pos[0] == GAP[0] and pos[1] == GAP[1] and m.load[\"ore\"] > 0:\n        kind = wants(PURIFIER)\n        if kind is not None:\n            try:\n                if kind == \"site\":\n                    drop(\"ore\")\n                else:\n                    build(kind, PURIFIER[0], PURIFIER[1])\n                    log(\"waste site\", kind)\n            except ValueError:\n                wait(1)\n            return True\n    if WALKER and pos[0] == WEST[0] and pos[1] == WEST[1] and tile(HEAP[0], HEAP[1]).waste <= 0:\n        wait(1)\n        return True\n    if KEEPER and pos[0] == KEEP[0] and pos[1] == KEEP[1]:\n        return build_both(m.load) or keep(m.load, LANDFILL, \"landfill\")\n    if BURNER:\n        return keep(m.load, INCINERATOR, \"incinerator\")\n    if FOULER and not state[\"fouled\"]:\n        return foul(pos, m.load[\"waste\"])\n    return False\n\n\n# One of the pipe layers was printed long ago and stands beside the\n# first printer nearly flat: it tops up before it sets off.\nif ME in PIPES and me().charge < 30:\n    try:\n        recharge()\n        recharge()\n    except ValueError:\n        pass\nwhile True:\n    m = me()\n    pos = m.pos\n    if CARRIER:\n        carry(pos, m)\n    elif not work(pos, m) and not follow(pos, m.pace):\n        wait(3)\n"),
+                        ("on_dying.py", ""),
+                        ("on_fault.py", ""),
+                        ("on_low_power.py", "# The fixture\'s low-power hook (Q62, Q63): walk toward the nearest powered\n# building of the team that holds charge, recharge until nearly full, and\n# let the bot\'s program go on from where it was. It counts its steps, so\n# a bot that cannot get there gives up long before the hook\'s budget does.\ndef on_low_power():\n    tries = 0\n    while tries < 30 and me().charge < 90:\n        tries += 1\n        home = None\n        for m in see():\n            if m.team == me().team and m.kind == \"building\" and m.model != \"site\":\n                if m.powered and m.charge >= 10:\n                    home = m.pos\n                    break\n        if home is None:\n            return\n        here = me().pos\n        if abs(home[0] - here[0]) + abs(home[1] - here[1]) == 1:\n            try:\n                recharge()\n                log(\"recharged to\", me().charge)\n            except ValueError:\n                return\n        else:\n            try:\n                move_to(home[0], home[1])\n            except ValueError:\n                wait(1)\n"),
+                    ],
+                ),
+            ),
+        ),
+        (
+            tick: 489,
+            sender: (0),
+            seq: 1,
+            kind: Mark(
+                at: (
+                    x: -9,
+                    y: 6,
+                ),
+                plan: Building,
+                value: Some("landfill"),
+            ),
+        ),
+        (
+            tick: 489,
+            sender: (0),
+            seq: 2,
+            kind: Mark(
+                at: (
+                    x: -8,
+                    y: 5,
+                ),
+                plan: Building,
+                value: Some("incinerator"),
+            ),
+        ),
+        (
+            tick: 489,
+            sender: (0),
+            seq: 3,
+            kind: Mark(
+                at: (
+                    x: -9,
+                    y: 0,
+                ),
+                plan: Building,
+                value: Some("purifier"),
+            ),
+        ),
+        (
+            tick: 489,
+            sender: (0),
+            seq: 4,
+            kind: Mark(
+                at: (
+                    x: -9,
+                    y: 1,
+                ),
+                plan: Pipe,
+                value: Some("pipe"),
+            ),
+        ),
+        (
+            tick: 489,
+            sender: (0),
+            seq: 5,
+            kind: Mark(
+                at: (
+                    x: -9,
+                    y: -1,
+                ),
+                plan: Pipe,
+                value: Some("pipe"),
+            ),
+        ),
+        (
+            tick: 489,
+            sender: (0),
+            seq: 6,
+            kind: Deploy(
+                deployment: "purifier",
+                bundle: (
+                    files: [
+                        ("main.py", "# The fixture\'s player purifier (Q69): it passes water north, from the\n# pipe behind it, which the tank fills, to the pipe in front, which the\n# second printer stands on, and keeps the dirt.\nwhile True:\n    if me().pouring != \"n\":\n        pour(\"n\")\n        log(\"passing\", me().pouring)\n    log(\"purifier holds\", me().store[\"waste\"], \"water\", me().water)\n    wait(5)\n"),
+                        ("on_dying.py", ""),
+                        ("on_fault.py", ""),
+                        ("on_low_power.py", "# The fixture\'s low-power hook (Q62, Q63): walk toward the nearest powered\n# building of the team that holds charge, recharge until nearly full, and\n# let the bot\'s program go on from where it was. It counts its steps, so\n# a bot that cannot get there gives up long before the hook\'s budget does.\ndef on_low_power():\n    tries = 0\n    while tries < 30 and me().charge < 90:\n        tries += 1\n        home = None\n        for m in see():\n            if m.team == me().team and m.kind == \"building\" and m.model != \"site\":\n                if m.powered and m.charge >= 10:\n                    home = m.pos\n                    break\n        if home is None:\n            return\n        here = me().pos\n        if abs(home[0] - here[0]) + abs(home[1] - here[1]) == 1:\n            try:\n                recharge()\n                log(\"recharged to\", me().charge)\n            except ValueError:\n                return\n        else:\n            try:\n                move_to(home[0], home[1])\n            except ValueError:\n                wait(1)\n"),
+                    ],
+                ),
+            ),
+        ),
+        (
             tick: 0,
             sender: (1),
             seq: 0,
@@ -379,7 +476,7 @@
             ),
         ),
         (
-            tick: 500,
+            tick: 578,
             sender: (0),
             seq: 0,
             kind: Deploy(
@@ -392,5 +489,5 @@
             ),
         ),
     ],
-    ticks: 540,
+    ticks: 590,
 )
