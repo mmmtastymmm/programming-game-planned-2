@@ -45,7 +45,13 @@ laid wire and a pylon's line are opaque (Q62). The ground and water
 `ground_hatch_quad` over one to lower it. A pipe plan (Q67) adds two, as a
 wire plan did: `pipe_plan_bar` and `pipe_hatch_bar`, which lie across a
 wire plan's line on a tile planned for both; a laid pipe and an aqueduct's
-line are opaque, as a wire and a pylon's line are. A new translucent layer
+line are opaque, as a wire and a pylon's line are. Dirty water (Q69) is
+the water sheet itself in a murkier material, a step for each strength of
+its dirt, and no layer over it; each step has a mesh of its own among
+`murk_sheets`, since a murky sheet and a clean one can cover each other
+on the screen where one pond stands above another, and sharing
+`water_sheet` would merge the two into one draw. Waste on the ground and
+everything a waste building shows is opaque. A new translucent layer
 over paint, or over any other translucent mesh, follows the same rule.
 
 **Reproducing it.** It takes scale: paint most of the screen, put the layer

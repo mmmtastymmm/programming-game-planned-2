@@ -3,6 +3,7 @@
 //! Ported from the predecessor's `palette.rs`; nothing here is read back
 //! by the sim.
 
+use crate::waste::{MARK_SIDE, MURK_STEPS, Mark};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -153,6 +154,39 @@ pub const PIPE_WIDTH: f32 = 0.09;
 /// Water's color where the network carries it (Q67): brighter than the
 /// sheet a lake is drawn as, so that a pipe reads on wet ground too.
 pub const PIPE_COLOR: Color = Color::srgb(0.2, 0.6, 1.0);
+
+/// Waste's color wherever it shows (Q69): a heap on the ground, what a
+/// landfill, a composter and an incinerator hold, and the side a purifier
+/// takes dirty water in by. A sour mustard that is neither the ground's
+/// green, the earth's brown nor water's blue.
+pub const WASTE_COLOR: Color = Color::srgb(0.36, 0.32, 0.04);
+
+/// The water sheet's color (Q65), and what it is in the murkiest water
+/// there is (Q69): waste's own color gone dark, and nearly opaque, so
+/// that the bed of a fouled lake is lost under it.
+pub const WATER_COLOR: Color = Color::srgba(0.2, 0.5, 0.85, 0.6);
+pub const MURK_COLOR: Color = Color::srgba(0.24, 0.17, 0.03, 0.94);
+
+/// The sheet's color at each murk between the two: out of water's blue
+/// by way of a dull teal and a dark olive, darker at every step. A
+/// straight mix of blue and brown is a grey that reads as shade and not
+/// as dirt, and a bright green on the way is the grass's.
+const MURKS: [Color; 3] = [
+    Color::srgba(0.2, 0.46, 0.62, 0.68),
+    Color::srgba(0.15, 0.31, 0.34, 0.78),
+    Color::srgba(0.2, 0.22, 0.1, 0.87),
+];
+
+/// The sheet's color at a murk (`crate::waste::murk`): clean water at
+/// none, and at each step greener, then browner, and harder to see
+/// through, to [`MURK_COLOR`] at the last.
+pub fn murk_color(step: u8) -> Color {
+    match usize::from(step) {
+        0 => WATER_COLOR,
+        i if i <= MURKS.len() => MURKS[i - 1],
+        _ => MURK_COLOR,
+    }
+}
 
 /// A paint colour by its name in `data/machines.toml`.
 pub fn paint_color(name: &str) -> Color {
@@ -316,6 +350,294 @@ fn dry_image() -> Image {
     )
 }
 
+/// A mark drawn here, pixel by pixel, each fully there or not at all: 32
+/// to a side, `pixel` giving the color at a pixel's middle.
+fn glyph(pixel: impl Fn(Vec2) -> [u8; 4]) -> Image {
+    const SIZE: u32 = 32;
+    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            data.extend_from_slice(&pixel(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
+        }
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// Waste as a mark shows it: its color, lit as a mark is.
+const MARK_WASTE: [u8; 4] = [214, 168, 40, 255];
+
+/// The mark over a clogged building (`docs/07`; Q69): a bin heaped over
+/// its brim with waste, struck through as the bolt and the drop are over
+/// a dark building and a dry one — it is stopped as they are.
+fn clog_image() -> Image {
+    glyph(|p| {
+        let ab = Vec2::new(28.0, 5.0) - Vec2::new(4.0, 27.0);
+        let t = ((p - Vec2::new(4.0, 27.0)).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+        let strike = (p - (Vec2::new(4.0, 27.0) + ab * t)).length() < 1.7;
+        // The bin: two walls and a floor, open at the top.
+        let within = (14.0..28.0).contains(&p.y);
+        let wall = within && ((6.0..9.0).contains(&p.x) || (23.0..26.0).contains(&p.x));
+        let floor = (25.0..28.0).contains(&p.y) && (6.0..26.0).contains(&p.x);
+        // What it holds, and the heap of it standing over the brim and
+        // wider than the bin.
+        let held = within && (9.0..23.0).contains(&p.x);
+        let over = ((p.x - 16.0) / 11.0).powi(2) + ((p.y - 14.0) / 9.0).powi(2) < 1.0;
+        let heap = p.y < 14.0 && over;
+        if strike {
+            [235, 50, 40, 255]
+        } else if wall || floor {
+            [205, 210, 220, 255]
+        } else if held || heap {
+            MARK_WASTE
+        } else {
+            [0, 0, 0, 0]
+        }
+    })
+}
+
+/// The mark over a fouled building (`docs/07`; Q69): the dry mark's drop
+/// with waste settled in it and flecks of it above, and not struck
+/// through — the building has its water, and the water is dirty.
+fn foul_image() -> Image {
+    glyph(|p| {
+        let (belly, radius, tip) = (Vec2::new(16.0, 19.5), 9.0, 2.0);
+        let in_belly = (p - belly).length() < radius;
+        let in_point = (tip..belly.y).contains(&p.y)
+            && (p.x - belly.x).abs() < radius * (p.y - tip) / (belly.y - tip);
+        // Dirt settled in its belly, under a ragged line, and flecks of
+        // it in the water over that.
+        let settled = p.y > 21.0 + 1.6 * (p.x * 0.9).sin();
+        let fleck = [(13.0, 16.5), (18.5, 18.0), (16.0, 11.0)]
+            .iter()
+            .any(|(x, y)| (p - Vec2::new(*x, *y)).length() < 1.7);
+        if !(in_belly || in_point) {
+            [0, 0, 0, 0]
+        } else if settled || fleck {
+            MARK_WASTE
+        } else {
+            [70, 170, 255, 255]
+        }
+    })
+}
+
+/// A mark's quad (`docs/07`): a square set off from where every mark of
+/// a machine faces the camera, each to its own place ([`Mark::offset`]),
+/// so that all of them show together.
+pub fn mark_mesh(mark: Mark) -> Mesh {
+    let (x, y) = mark.offset();
+    Mesh::from(Rectangle::new(MARK_SIDE, MARK_SIDE)).translated_by(Vec3::new(x, y, 0.0))
+}
+
+/// Boxes as one mesh, each by its size and where its centre is. Boxes of
+/// one primitive carry the same attributes, so there is nothing for the
+/// merge to refuse.
+fn boxes(parts: &[(Vec3, Vec3)]) -> Mesh {
+    let mut all: Option<Mesh> = None;
+    for (size, at) in parts {
+        let part = Mesh::from(Cuboid::from_size(*size)).translated_by(*at);
+        match &mut all {
+            Some(mesh) => mesh.merge(&part).expect("boxes merge"),
+            None => all = Some(part),
+        }
+    }
+    all.expect("at least one box")
+}
+
+/// The heap waste lies in (Q69): a lumpy dome a unit in radius and a unit
+/// high, give or take its lumps, standing on its origin, which the view
+/// scales to the heap's size ([`crate::waste::heap`]). No lump reaches
+/// further out than a fifth past the unit, and it has no underside,
+/// which is never seen.
+pub fn heap_mesh() -> Mesh {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    const RINGS: usize = 6;
+    const SIDES: usize = 16;
+    // The dome at an angle down from its top and one round it: a sphere
+    // with three broad lumps round its foot and five small ones up its
+    // sides, both gone by the top.
+    let at = |down: f32, round: f32| -> Vec3 {
+        let lump = 1.0
+            + 0.14 * down.sin() * (3.0 * round + 0.7).sin()
+            + 0.07 * (2.0 * down).sin() * (5.0 * round).cos();
+        lump * Vec3::new(
+            down.sin() * round.cos(),
+            down.cos(),
+            down.sin() * round.sin(),
+        )
+    };
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut uvs = Vec::new();
+    for ring in 0..=RINGS {
+        let down = ring as f32 / RINGS as f32 * FRAC_PI_2;
+        for side in 0..=SIDES {
+            let round = side as f32 / SIDES as f32 * TAU;
+            let mut p = at(down, round);
+            if ring == RINGS {
+                p.y = 0.0;
+            }
+            let normal = if ring == 0 {
+                Vec3::Y
+            } else {
+                let e = 1e-3;
+                let along = at(down, round + e) - at(down, round - e);
+                let fall = at(down + e, round) - at(down - e, round);
+                along.cross(fall).normalize()
+            };
+            positions.push(p.to_array());
+            normals.push(normal.to_array());
+            uvs.push([p.x / 2.4 + 0.5, p.z / 2.4 + 0.5]);
+        }
+    }
+    let mut indices = Vec::new();
+    let row = (SIDES + 1) as u32;
+    for ring in 0..RINGS as u32 {
+        for side in 0..SIDES as u32 {
+            let (a, b) = (ring * row + side, (ring + 1) * row + side);
+            // Counter-clockwise seen from outside; at the top the first
+            // of the two is a point and is left out.
+            if ring > 0 {
+                indices.extend([a, a + 1, b + 1]);
+            }
+            indices.extend([a, b + 1, b]);
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// A landfill's tray as half extents, and how thick its walls and its
+/// floor are (Q69): a wide, low pit, open to the sky, in which its waste
+/// lies heaped.
+pub const LANDFILL_HALF: Vec3 = Vec3::new(0.44, 0.08, 0.44);
+pub const LANDFILL_WALL: f32 = 0.06;
+pub const LANDFILL_FLOOR: f32 = 0.03;
+
+/// A landfill's body (Q69): four low walls round a floor.
+pub fn landfill_mesh() -> Mesh {
+    let (h, wall, floor) = (LANDFILL_HALF, LANDFILL_WALL, LANDFILL_FLOOR);
+    let inner = 2.0 * (h.x - wall);
+    let edge = h.x - wall / 2.0;
+    boxes(&[
+        (
+            Vec3::new(inner, floor, inner),
+            Vec3::new(0.0, floor / 2.0 - h.y, 0.0),
+        ),
+        (
+            Vec3::new(2.0 * h.x, 2.0 * h.y, wall),
+            Vec3::new(0.0, 0.0, -edge),
+        ),
+        (
+            Vec3::new(2.0 * h.x, 2.0 * h.y, wall),
+            Vec3::new(0.0, 0.0, edge),
+        ),
+        (
+            Vec3::new(wall, 2.0 * h.y, inner),
+            Vec3::new(-edge, 0.0, 0.0),
+        ),
+        (Vec3::new(wall, 2.0 * h.y, inner), Vec3::new(edge, 0.0, 0.0)),
+    ])
+}
+
+/// A composter's bin as half extents, how thick its corner posts are,
+/// how high each of the slats between them is, and how thick its floor
+/// (Q69): a tall bin of slats, open at the top, so that what it holds
+/// shows between them and from above.
+pub const COMPOSTER_HALF: Vec3 = Vec3::new(0.3, 0.24, 0.3);
+pub const COMPOSTER_POST: f32 = 0.07;
+pub const COMPOSTER_SLAT: f32 = 0.08;
+pub const COMPOSTER_FLOOR: f32 = 0.03;
+
+/// A composter's body (Q69): four posts, three slats a side between
+/// them with gaps between the slats, and a floor.
+pub fn composter_mesh() -> Mesh {
+    let (h, post, slat, floor) = (
+        COMPOSTER_HALF,
+        COMPOSTER_POST,
+        COMPOSTER_SLAT,
+        COMPOSTER_FLOOR,
+    );
+    let span = 2.0 * (h.x - post);
+    let mut parts = vec![(
+        Vec3::new(span, floor, span),
+        Vec3::new(0.0, floor / 2.0 - h.y, 0.0),
+    )];
+    for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        parts.push((
+            Vec3::new(post, 2.0 * h.y, post),
+            Vec3::new(x * (h.x - post / 2.0), 0.0, z * (h.z - post / 2.0)),
+        ));
+    }
+    // The slats stand a little in from the posts' faces.
+    let (thick, face) = (0.03, h.x - 0.025);
+    for level in [-1.0, 0.0, 1.0] {
+        let y = level * (h.y - slat / 2.0 - 0.03);
+        for side in [-1.0, 1.0] {
+            parts.push((Vec3::new(span, slat, thick), Vec3::new(0.0, y, side * face)));
+            parts.push((Vec3::new(thick, slat, span), Vec3::new(side * face, y, 0.0)));
+        }
+    }
+    boxes(&parts)
+}
+
+/// An incinerator's furnace as half extents, and the stack that stands
+/// on it: where on the furnace's top it is, half its width, and how far
+/// it rises (Q69).
+pub const INCINERATOR_BLOCK: Vec3 = Vec3::new(0.27, 0.22, 0.27);
+pub const INCINERATOR_STACK_AT: Vec2 = Vec2::new(-0.13, -0.13);
+pub const INCINERATOR_STACK_HALF: f32 = 0.08;
+pub const INCINERATOR_STACK_RISE: f32 = 0.28;
+
+/// An incinerator's body (Q69): a furnace with a square stack on one
+/// corner of it, which a charger's bare block is not taken for. Its
+/// origin is the furnace's centre.
+pub fn incinerator_mesh() -> Mesh {
+    let (block, rise) = (INCINERATOR_BLOCK, INCINERATOR_STACK_RISE);
+    boxes(&[
+        (2.0 * block, Vec3::ZERO),
+        (
+            Vec3::new(
+                2.0 * INCINERATOR_STACK_HALF,
+                rise,
+                2.0 * INCINERATOR_STACK_HALF,
+            ),
+            Vec3::new(
+                INCINERATOR_STACK_AT.x,
+                block.y + rise / 2.0,
+                INCINERATOR_STACK_AT.y,
+            ),
+        ),
+    ])
+}
+
+/// Half the height of the flame that stands on an incinerator's stack
+/// while it burns (Q69).
+pub const FLAME_HALF: f32 = 0.16;
+
+/// A purifier's drum as a radius and a half height (Q69); and, each as
+/// a radius and a length, the funnel it takes water in by and the point
+/// of the pipe it lets it out by.
+pub const PURIFIER_RADIUS: f32 = 0.22;
+pub const PURIFIER_HALF: f32 = 0.18;
+pub const PURIFIER_FUNNEL: Vec2 = Vec2::new(0.15, 0.26);
+pub const PURIFIER_HEAD: Vec2 = Vec2::new(0.11, 0.16);
+
 /// An aqueduct's trough as half extents, and how far its two legs reach
 /// down from under it to the ground (Q67).
 pub const AQUEDUCT_DECK: Vec3 = Vec3::new(0.42, 0.05, 0.15);
@@ -428,10 +750,13 @@ pub fn body_half(model: Model) -> Vec3 {
         Model::Tank => Vec3::new(TANK_RADIUS, TANK_HALF, TANK_RADIUS),
         Model::Spout => SPOUT_POST,
         Model::Aqueduct => AQUEDUCT_DECK,
-        // Q69's four each take the nearest body until T54 draws them.
-        Model::Landfill | Model::Composter => body_half(Model::Depot),
-        Model::Incinerator => body_half(Model::Charger),
-        Model::Purifier => body_half(Model::Pump),
+        // Q69: the landfill, a wide low tray; the composter, a tall
+        // bin; the incinerator, the furnace under its stack; the
+        // purifier, a drum.
+        Model::Landfill => LANDFILL_HALF,
+        Model::Composter => COMPOSTER_HALF,
+        Model::Incinerator => INCINERATOR_BLOCK,
+        Model::Purifier => Vec3::new(PURIFIER_RADIUS, PURIFIER_HALF, PURIFIER_RADIUS),
         Model::Site => Vec3::splat(0.35),
     }
 }
@@ -636,6 +961,26 @@ pub struct Palette {
     pub tank_sleeve: Handle<Mesh>,
     pub spout_post: Handle<Mesh>,
     pub aqueduct_arch: Handle<Mesh>,
+    /// The heap waste lies in (Q69), a unit in size and scaled to the
+    /// heap's: on a tile, and in a landfill's tray. Opaque.
+    pub waste_heap: Handle<Mesh>,
+    /// Q69's four bodies: a landfill's tray; a composter's bin of
+    /// slats; an incinerator's furnace and stack, and the flame that
+    /// stands on the stack while it burns; a purifier's drum, the band
+    /// round it, the funnel it takes water in by and the head of the
+    /// pipe it lets it out by.
+    pub landfill_tray: Handle<Mesh>,
+    pub composter_bin: Handle<Mesh>,
+    pub incinerator_block: Handle<Mesh>,
+    pub flame_cone: Handle<Mesh>,
+    pub purifier_drum: Handle<Mesh>,
+    pub purifier_band: Handle<Mesh>,
+    pub purifier_funnel: Handle<Mesh>,
+    pub purifier_head: Handle<Mesh>,
+    /// The clogged mark's quad and the fouled mark's (Q69): a row of
+    /// their own over the power mark's three ([`Mark::offset`]).
+    pub clog_quad: Handle<Mesh>,
+    pub foul_quad: Handle<Mesh>,
     /// The quad the power mark is drawn on.
     pub power_quad: Handle<Mesh>,
     /// The dry mark's quad (Q67): the power mark's, set off to the other
@@ -649,6 +994,12 @@ pub struct Palette {
     /// over paint, plans and markers, so a mesh of its own
     /// (`crates/render/CLAUDE.md`).
     pub water_sheet: Handle<Mesh>,
+    /// The sheet dirty water is drawn as (Q69), a copy for each murk
+    /// past clean: a murky sheet and a clean one can lie one over the
+    /// other on the screen, where a pond stands above another, and two
+    /// see-through layers that share a mesh blend in an order that
+    /// changes from frame to frame (`crates/render/CLAUDE.md`).
+    pub murk_sheets: Vec<Handle<Mesh>>,
     /// A spring's and a sink's marker (Q65): a cone that floats at the
     /// water's surface, point up for a spring and down for a sink, over
     /// a ring on the ground.
@@ -732,6 +1083,28 @@ pub struct Palette {
     pub pipe_off_mat: Handle<StandardMaterial>,
     /// A tank's drum, dark, so that its fill shows against it.
     pub tank_mat: Handle<StandardMaterial>,
+    /// Waste (Q69), wherever it lies: flat in color, rough and opaque.
+    pub waste_mat: Handle<StandardMaterial>,
+    /// The water sheet at each murk past clean (Q69), the first the
+    /// faintest: `water_mat` on its way to waste's color, and ever
+    /// harder to see through.
+    pub murk_mats: Vec<Handle<StandardMaterial>>,
+    /// Q69's four bodies: a landfill's dark liner, a composter's green
+    /// bin, an incinerator's brick and a purifier's pale drum. Their
+    /// team is their lamp, as a charger's is.
+    pub landfill_mat: Handle<StandardMaterial>,
+    pub composter_mat: Handle<StandardMaterial>,
+    pub furnace_mat: Handle<StandardMaterial>,
+    pub filter_mat: Handle<StandardMaterial>,
+    /// An incinerator's fire: its grate while it burns, and the flame on
+    /// its stack. Unlit, so they glow in the dark of a remembered tile's
+    /// neighbour as a lamp does.
+    pub ember_mat: Handle<StandardMaterial>,
+    pub flame_mat: Handle<StandardMaterial>,
+    /// The heaped bin over a clogged building, and the dirty drop over a
+    /// fouled one.
+    pub clog_mat: Handle<StandardMaterial>,
+    pub foul_mat: Handle<StandardMaterial>,
     /// The struck-through bolt over a flat bot and a dark building.
     pub bolt_mat: Handle<StandardMaterial>,
     /// The struck-through drop over a dry building.
@@ -911,14 +1284,24 @@ impl Palette {
             tank_sleeve: meshes.add(Cylinder::new(TANK_RADIUS + 0.012, 1.0)),
             spout_post: meshes.add(Cuboid::from_size(2.0 * SPOUT_POST)),
             aqueduct_arch: meshes.add(aqueduct_mesh()),
-            power_quad: meshes.add(Rectangle::new(0.42, 0.42)),
-            dry_quad: meshes.add(
-                Mesh::from(Rectangle::new(0.42, 0.42)).translated_by(Vec3::new(-0.46, 0.0, 0.0)),
-            ),
-            flood_quad: meshes.add(
-                Mesh::from(Rectangle::new(0.42, 0.42)).translated_by(Vec3::new(0.46, 0.0, 0.0)),
-            ),
+            waste_heap: meshes.add(heap_mesh()),
+            landfill_tray: meshes.add(landfill_mesh()),
+            composter_bin: meshes.add(composter_mesh()),
+            incinerator_block: meshes.add(incinerator_mesh()),
+            flame_cone: meshes.add(Cone::new(0.085, 2.0 * FLAME_HALF)),
+            purifier_drum: meshes.add(Cylinder::new(PURIFIER_RADIUS, 2.0 * PURIFIER_HALF)),
+            purifier_band: meshes.add(Cylinder::new(PURIFIER_RADIUS + 0.02, 0.1)),
+            purifier_funnel: meshes.add(Cone::new(PURIFIER_FUNNEL.x, PURIFIER_FUNNEL.y)),
+            purifier_head: meshes.add(Cone::new(PURIFIER_HEAD.x, PURIFIER_HEAD.y)),
+            clog_quad: meshes.add(mark_mesh(Mark::Clogged)),
+            foul_quad: meshes.add(mark_mesh(Mark::Fouled)),
+            power_quad: meshes.add(mark_mesh(Mark::Power)),
+            dry_quad: meshes.add(mark_mesh(Mark::Dry)),
+            flood_quad: meshes.add(mark_mesh(Mark::Flooded)),
             water_sheet: meshes.add(Cuboid::new(1.0, 0.012, 1.0)),
+            murk_sheets: (0..MURK_STEPS)
+                .map(|_| meshes.add(Cuboid::new(1.0, 0.012, 1.0)))
+                .collect(),
             source_cone: meshes.add(Cone::new(0.2, 0.34)),
             source_ring: meshes.add(Torus::new(0.3, 0.38)),
             ground_plan_frame: meshes.add(Cuboid::new(0.86, 0.014, 0.86)),
@@ -1015,9 +1398,64 @@ impl Palette {
                 ..default()
             }),
             water_mat: materials.add(StandardMaterial {
-                base_color: Color::srgba(0.2, 0.5, 0.85, 0.6),
+                base_color: WATER_COLOR,
                 alpha_mode: AlphaMode::Blend,
                 perceptual_roughness: 0.15,
+                ..default()
+            }),
+            murk_mats: (1..=MURK_STEPS)
+                .map(|step| {
+                    materials.add(StandardMaterial {
+                        base_color: murk_color(step),
+                        alpha_mode: AlphaMode::Blend,
+                        // Dirt takes the shine off it, too.
+                        perceptual_roughness: 0.15 + 0.6 * f32::from(step) / f32::from(MURK_STEPS),
+                        ..default()
+                    })
+                })
+                .collect(),
+            waste_mat: materials.add(StandardMaterial {
+                base_color: WASTE_COLOR,
+                perceptual_roughness: 0.95,
+                ..default()
+            }),
+            landfill_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.2, 0.19, 0.18),
+                perceptual_roughness: 0.9,
+                ..default()
+            }),
+            composter_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.16, 0.4, 0.17),
+                perceptual_roughness: 0.8,
+                ..default()
+            }),
+            furnace_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.45, 0.17, 0.11),
+                perceptual_roughness: 0.9,
+                ..default()
+            }),
+            filter_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.9, 0.93, 0.95),
+                metallic: 0.1,
+                perceptual_roughness: 0.4,
+                ..default()
+            }),
+            ember_mat: plain(materials, Color::srgb(1.0, 0.4, 0.08), true),
+            flame_mat: plain(materials, Color::srgb(1.0, 0.78, 0.2), true),
+            clog_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(assets.add(clog_image())),
+                alpha_mode: AlphaMode::Mask(0.5),
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            }),
+            foul_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(assets.add(foul_image())),
+                alpha_mode: AlphaMode::Mask(0.5),
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
                 ..default()
             }),
             spring_mat: materials.add(StandardMaterial {
@@ -1081,6 +1519,17 @@ impl Palette {
             dim: HashMap::new(),
             ghosts: HashMap::new(),
             solids: HashMap::new(),
+        }
+    }
+
+    /// The sheet a tile's water is drawn as at a murk
+    /// (`crate::waste::murk`): its mesh and its live material. Clean
+    /// water's own at none, and a mesh and a material of its own for
+    /// each step past that.
+    pub fn sheet(&self, murk: u8) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+        match usize::from(murk.min(MURK_STEPS)).checked_sub(1) {
+            Some(i) => (self.murk_sheets[i].clone(), self.murk_mats[i].clone()),
+            None => (self.water_sheet.clone(), self.water_mat.clone()),
         }
     }
 
@@ -1237,29 +1686,16 @@ mod tests {
         );
     }
 
-    /// Each of Q67's four has a body of its own: no two of the buildings
-    /// a team builds share one's extents — but Q69's four, which stand
-    /// in another's body until T54 draws them, and are then held to this
-    /// by dropping `STAND_INS`.
+    /// Each of Q67's four and of Q69's has a body of its own: no two of
+    /// the buildings a team builds share one's extents.
     #[test]
     fn every_building_has_a_body_of_its_own() {
-        const STAND_INS: [Model; 4] = [
-            Model::Landfill,
-            Model::Composter,
-            Model::Incinerator,
-            Model::Purifier,
-        ];
         let built: Vec<Model> = Model::ALL
             .into_iter()
             .filter(|m| !matches!(m, Model::Bot | Model::Site))
             .collect();
-        let own: Vec<Model> = built
-            .iter()
-            .copied()
-            .filter(|m| !STAND_INS.contains(m))
-            .collect();
-        for (i, a) in own.iter().enumerate() {
-            for b in &own[i + 1..] {
+        for (i, a) in built.iter().enumerate() {
+            for b in &built[i + 1..] {
                 assert_ne!(
                     body_half(*a),
                     body_half(*b),
@@ -1273,6 +1709,150 @@ mod tests {
         for m in built {
             let half = body_half(m);
             assert!(half.x <= 0.5 && half.z <= 0.5, "{}", m.name());
+        }
+    }
+
+    fn positions(mesh: &Mesh) -> Vec<Vec3> {
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .unwrap()
+            .iter()
+            .map(|p| Vec3::from_array(*p))
+            .collect()
+    }
+
+    /// The reach of a mesh: its least corner and its greatest.
+    fn reach(mesh: &Mesh) -> (Vec3, Vec3) {
+        let points = positions(mesh);
+        (
+            points.iter().copied().fold(Vec3::MAX, Vec3::min),
+            points.iter().copied().fold(Vec3::MIN, Vec3::max),
+        )
+    }
+
+    /// The heap is a dome standing on the ground, every face of it
+    /// turned outward, or it would show hollow; and no lump of it is
+    /// further out than the view allows for when it sizes one.
+    #[test]
+    fn the_heap_is_a_lumpy_dome_wound_outward() {
+        let mesh = heap_mesh();
+        let points = positions(&mesh);
+        let normals: Vec<Vec3> = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .and_then(|a| a.as_float3())
+            .unwrap()
+            .iter()
+            .map(|n| Vec3::from_array(*n))
+            .collect();
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("no indices");
+        };
+        assert_eq!(indices.len() % 3, 0);
+        for tri in indices.chunks(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| points[i as usize]);
+            let facing = (b - a).cross(c - a);
+            assert!(facing.length() > 1e-6, "a face of no size: {a} {b} {c}");
+            let facing = facing.normalize();
+            assert!(facing.dot(a + b + c) > 0.0, "{a} {b} {c} faces inward");
+            for i in tri {
+                assert!(facing.dot(normals[*i as usize]) > 0.5, "{a} {b} {c}");
+            }
+        }
+        let (low, high) = reach(&mesh);
+        assert_eq!(low.y, 0.0, "it stands on the ground");
+        assert!((1.0..1.05).contains(&high.y), "a unit high: {}", high.y);
+        let furthest = points
+            .iter()
+            .map(|p| Vec2::new(p.x, p.z).length())
+            .fold(0.0, f32::max);
+        assert!(furthest > 1.0 && furthest <= 1.21, "{furthest}");
+        // Lumpy: its foot is no circle.
+        let foot: Vec<f32> = points
+            .iter()
+            .filter(|p| p.y == 0.0)
+            .map(|p| Vec2::new(p.x, p.z).length())
+            .collect();
+        let (least, most) = (
+            foot.iter().copied().fold(f32::MAX, f32::min),
+            foot.iter().copied().fold(0.0, f32::max),
+        );
+        assert!(most - least > 0.2, "{least}..{most}");
+    }
+
+    /// Each of Q69's four bodies fills the extents the view stands it
+    /// by and no more, and is a shape of its own: the landfill a tray
+    /// open to the sky, the composter a bin with gaps between its slats,
+    /// the incinerator a furnace with a stack on it.
+    #[test]
+    fn the_four_waste_bodies_are_the_shapes_they_are_said_to_be() {
+        let tray = landfill_mesh();
+        let (low, high) = reach(&tray);
+        assert!((low + LANDFILL_HALF).length() < 1e-6, "{low}");
+        assert!((high - LANDFILL_HALF).length() < 1e-6, "{high}");
+        // Open: a floor and four walls, and nothing over the floor but
+        // the walls round it.
+        assert_eq!(positions(&tray).len(), 5 * 24);
+        let (inside, floor) = (
+            LANDFILL_HALF.x - LANDFILL_WALL,
+            LANDFILL_FLOOR - LANDFILL_HALF.y,
+        );
+        assert!(
+            positions(&tray)
+                .iter()
+                .filter(|p| p.y > floor + 1e-6)
+                .all(|p| p.x.abs().max(p.z.abs()) >= inside - 1e-6)
+        );
+        let bin = composter_mesh();
+        let (low, high) = reach(&bin);
+        assert!((low + COMPOSTER_HALF).length() < 1e-6, "{low}");
+        assert!((high - COMPOSTER_HALF).length() < 1e-6, "{high}");
+        assert_eq!(positions(&bin).len(), (1 + 4 + 12) * 24, "its boxes");
+        // Between one slat and the next there is a gap to see in by.
+        const { assert!(3.0 * COMPOSTER_SLAT < 2.0 * COMPOSTER_HALF.y - 0.15) };
+        let furnace = incinerator_mesh();
+        let (low, high) = reach(&furnace);
+        assert!((low + INCINERATOR_BLOCK).length() < 1e-6, "{low}");
+        assert!((high.y - INCINERATOR_BLOCK.y - INCINERATOR_STACK_RISE).abs() < 1e-6);
+        // The stack stands on the furnace, within its top.
+        let over: Vec<Vec3> = positions(&furnace)
+            .into_iter()
+            .filter(|p| p.y > INCINERATOR_BLOCK.y + 1e-6)
+            .collect();
+        assert_eq!(over.len(), 12, "the stack's head and three to a corner");
+        assert!(
+            over.iter()
+                .all(|p| p.x.abs() < INCINERATOR_BLOCK.x && p.z.abs() < INCINERATOR_BLOCK.z)
+        );
+    }
+
+    /// The water sheet goes from clean to murk a step at a time, each
+    /// step further from water's blue and harder to see through, and
+    /// there is a sheet and a material for every step.
+    #[test]
+    fn the_water_sheet_murks_a_step_at_a_time() {
+        assert_eq!(murk_color(0), WATER_COLOR);
+        let steps: Vec<Srgba> = (0..=MURK_STEPS).map(|s| murk_color(s).to_srgba()).collect();
+        for w in steps.windows(2) {
+            assert!(w[1].alpha > w[0].alpha + 0.05, "harder to see through");
+            assert!(w[1].blue < w[0].blue - 0.05, "and less blue");
+        }
+        // From water's blue to waste's brown.
+        assert!(steps[0].blue > steps[0].red && steps[4].red > steps[4].blue);
+        assert_eq!(murk_color(MURK_STEPS), MURK_COLOR);
+        assert_eq!(murk_color(MURK_STEPS + 3), MURK_COLOR, "held to the last");
+        assert_eq!(MURKS.len() + 1, usize::from(MURK_STEPS), "a color a step");
+    }
+
+    /// A mark's quad is a square where its mark stands.
+    #[test]
+    fn a_marks_quad_is_set_off_to_its_own_place() {
+        for mark in Mark::ALL {
+            let (low, high) = reach(&mark_mesh(mark));
+            let (x, y) = mark.offset();
+            let middle = (low + high) / 2.0;
+            assert!((middle - Vec3::new(x, y, 0.0)).length() < 1e-6, "{mark:?}");
+            assert!((high.x - low.x - MARK_SIDE).abs() < 1e-6);
+            assert!((high.y - low.y - MARK_SIDE).abs() < 1e-6);
         }
     }
 
