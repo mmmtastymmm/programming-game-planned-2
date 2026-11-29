@@ -30,7 +30,9 @@ def try_move_to(x: int, y: int) -> bool:
 
 
 def try_pick(kind: str) -> bool:
-    """Pick up kind ("ore") from an adjacent deposit or depot."""
+    """Pick up kind from beside the bot: "ore" from a deposit or a depot,
+    "earth" from a depot, "waste" from a building that holds some or off
+    the ground."""
     try:
         pick(kind)
         return True
@@ -114,6 +116,16 @@ def try_drop(kind: str) -> bool:
     """Drop kind into an adjacent building or site with room for it."""
     try:
         drop(kind)
+        return True
+    except ValueError:
+        return False
+
+
+def try_dump(kind: str, x: int, y: int) -> bool:
+    """Put the whole load of kind ("waste") on the ground at (x, y): an
+    adjacent tile or the bot's own, with no building on it."""
+    try:
+        dump(kind, x, y)
         return True
     except ValueError:
         return False

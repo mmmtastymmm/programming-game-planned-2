@@ -150,21 +150,14 @@ fn pouring(sim: &Sim, id: EntityId) -> Option<Dir> {
 
 /// `docs/09`, Pumps, tanks and spouts: each is a building with a
 /// deployment of its own and a program. The starter tree holds a program
-/// for every deployment a team has, those three included — all but
-/// Q69's two, an incinerator's and a purifier's, which T55 writes and
-/// which this then asks for by dropping `UNWRITTEN`.
+/// for every deployment a team has, those three and Q69's incinerator and
+/// purifier included.
 #[test]
 fn the_starter_tree_holds_a_program_for_every_deployment() {
-    /// The deployments the starter tree has no program for yet (T55).
-    const UNWRITTEN: [&str; 2] = ["incinerator", "purifier"];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/starter");
     let tree = sim::script::read_tree(&root).unwrap();
     let held: Vec<&str> = tree.keys().map(String::as_str).collect();
-    assert!(UNWRITTEN.iter().all(|d| DEPLOYMENTS.contains(d)));
-    let mut wanted: Vec<&str> = DEPLOYMENTS
-        .into_iter()
-        .filter(|d| !UNWRITTEN.contains(d))
-        .collect();
+    let mut wanted: Vec<&str> = DEPLOYMENTS.into_iter().collect();
     wanted.sort_unstable();
     assert_eq!(held, wanted);
 }
@@ -347,4 +340,49 @@ fn the_starter_spout_pours_onto_the_lowest_ground_beside_it() {
     // The others have not moved.
     assert_eq!(pouring(&sim, flat), Some(Dir::N));
     assert_eq!(pouring(&sim, boxed), None);
+}
+
+/// The starter purifier's rule alone (`data/starter/robots/purifier.py`):
+/// it faces away from the team's nearest pump, the first of n, e, s and w
+/// among equals, so that what the pump lifts comes in behind it and goes
+/// out clean in front; it looks again, so a pump built nearer turns it;
+/// and with no pump it passes nothing. Only the purifier's program is
+/// deployed, and everything is placed by fiat.
+#[test]
+fn the_starter_purifier_faces_away_from_the_nearest_pump() {
+    const FIRST: u64 = 3;
+    const LOOK: u64 = 25;
+    let at = |x, y| TilePos { x, y };
+    let mut sim = sim();
+    step(&mut sim, &opening(Some(&["purifier"])));
+    let run = |sim: &mut Sim, ticks: u64| {
+        for _ in 0..ticks {
+            step(sim, &[]);
+        }
+    };
+    let place = |sim: &mut Sim, model: Model, p: TilePos| {
+        let deployment = model.deployment().map(str::to_string);
+        sim.world.place(model, TeamId(0), p, deployment)
+    };
+
+    // No pump anywhere: it passes nothing, whatever it was set to. A
+    // panel beside it keeps it powered, or its program would stop.
+    let purifier = place(&mut sim, Model::Purifier, at(1, -1));
+    place(&mut sim, Model::Solar, at(1, -2));
+    sim.world.machines.get_mut(&purifier).unwrap().pouring = Some(Dir::S);
+    run(&mut sim, FIRST);
+    assert_eq!(pouring(&sim, purifier), None, "no pump: shut");
+
+    // A pump three tiles west: the front is east, the tile farthest
+    // from it.
+    place(&mut sim, Model::Pump, at(-2, -1));
+    run(&mut sim, LOOK);
+    assert_eq!(pouring(&sim, purifier), Some(Dir::E));
+
+    // A nearer pump to the north-east turns it: south and west are as
+    // far from that one, and south comes first.
+    place(&mut sim, Model::Pump, at(2, 0));
+    run(&mut sim, LOOK);
+    assert_eq!(pouring(&sim, purifier), Some(Dir::S));
+    assert!(sim.world.machines[&purifier].program.is_some());
 }
