@@ -120,3 +120,5 @@ pipes = 2
 pipe = 1
 unpipe = 1
 pour = 1
+# waste (Q69, docs/10)
+dump = 1

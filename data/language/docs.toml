@@ -42,8 +42,9 @@ water on it stands, in levels; a bot wades up to one level), `spring`
 and `sink` (the rate of one on the tile, in levels a tick, or None),
 `deposit`, `building`, `paint`, `overlay`,
 `wires` (the numbers of the teams with a wire under it), `pipes` (the
-same, of pipe), `plans` and `seen_at`. None for a tile your team has
-never seen."""
+same, of pipe), `waste` (the waste lying on it), `dirt` (the waste
+dissolved in its water, in units of waste), `plans` and `seen_at`. None
+for a tile your team has never seen."""
 
 [game.tiles]
 signature = "tiles(x0: int, y0: int, x1: int, y1: int) -> list[Tile]"
@@ -63,7 +64,10 @@ it can hold) and `flooded`; `load`, `color`, `flat` (out of power) and
 `move`) for a bot; `store`, `powered` and `grid` for a building. Every
 machine also has `water` (what its tank holds, in levels) and `tank`
 (what it can hold); a building has `watered` and `network`, and a spout
-`pouring`.
+`pouring`. Every machine has `dirt` (the waste dissolved in its tank's
+water, in units of waste), and a building `clogged` (it has no room for
+its waste, and stops as a dark one does) and `fouled` (its water came to
+it dirty).
 
 A flooded machine loses health every tick: a bot in more water than it
 wades, a building on a wet tile. A flooded bot cannot move, and a flooded
@@ -185,6 +189,18 @@ Put what you carry of `kind` into the adjacent building or site with the
 most room for it. A printer never takes a drop.
 
 Raises ValueError if nothing adjacent has room."""
+
+[game.dump]
+signature = "dump(kind: str, x: int, y: int) -> None"
+doc = """
+Put your whole load of `kind` on the tile (x, y): an adjacent tile or
+your own, which must be ground with no building or site on it. "waste"
+is the one kind that may be dumped. The waste lands when the action
+completes, lies where it is, and hurts a bot that stands on it; nothing
+is built on a tile that holds any.
+
+Raises ValueError if you carry none of it, or the tile will not take
+it."""
 
 [game.recharge]
 signature = "recharge() -> None"

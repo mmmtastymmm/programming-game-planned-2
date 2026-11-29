@@ -59,6 +59,13 @@ pub fn levels(parts: u64, per_level: u32) -> Value {
     }
 }
 
+/// An amount of dirt in units of waste, a `num`, however finely the sim
+/// counts it (`docs/10`, Dirty water): `grains` at `per_unit` to a unit
+/// of waste, which is `waste.grains` in data.
+pub fn waste_units(grains: u64, per_unit: u32) -> Value {
+    levels(grains, per_unit)
+}
+
 fn record(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     Value::Record(Rc::new(Record {
         type_name: type_name.to_string(),
@@ -144,6 +151,17 @@ pub fn machine_record(world: &mut World, r: &MachineRecord) -> Value {
     if let Some(pouring) = r.pouring {
         fields.push(("pouring", opt_str(pouring.map(|d| d.name()))));
     }
+    // Waste (`docs/10`, What a program reads): `clogged` and `fouled` on
+    // a building, and the dirt in its tank's water, in units of waste,
+    // on every machine.
+    if let Some(clogged) = r.clogged {
+        fields.push(("clogged", Value::Bool(clogged)));
+    }
+    if let Some(fouled) = r.fouled {
+        fields.push(("fouled", Value::Bool(fouled)));
+    }
+    let per_unit = world.data.world.waste.grains;
+    fields.push(("dirt", waste_units(u64::from(r.dirt), per_unit)));
     record("machine", fields)
 }
 
@@ -204,6 +222,15 @@ pub fn tile_record(world: &mut World, team: TeamId, p: TilePos) -> Value {
     } else {
         (mem.height, mem.water, mem.spring, mem.sink)
     };
+    // The waste lying on it and the dirt in its water (Q69; `docs/10`),
+    // as the team sees them or last saw them.
+    let (waste, dirt) = if mem.state == TileState::Visible {
+        let t = &world.tiles[idx];
+        (t.waste, t.dirt)
+    } else {
+        (mem.waste, mem.dirt)
+    };
+    let per_unit = world.data.world.waste.grains;
     // Water is read in levels, a `num`, however finely the sim counts it.
     let per_level = world.data.world.water.parts;
     let in_levels = move |parts: u32| -> Value { levels(u64::from(parts), per_level) };
@@ -320,6 +347,9 @@ pub fn tile_record(world: &mut World, team: TeamId, p: TilePos) -> Value {
             ("overlay", opt_str(overlay.as_deref())),
             ("wires", wires_v),
             ("pipes", pipes_v),
+            // Dirt is read in units of waste, as water is in levels.
+            ("waste", Value::Num(waste)),
+            ("dirt", waste_units(u64::from(dirt), per_unit)),
             ("plans", plans_v),
         ],
     )

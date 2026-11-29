@@ -239,6 +239,8 @@ pub(crate) mod tests {
             overlay: None,
             wires: wires.iter().map(|t| TeamId(*t)).collect::<BTreeSet<_>>(),
             pipes: BTreeSet::new(),
+            waste: lang::Num::ZERO,
+            dirt: 0,
             building: building.map(|(team, model)| MachineRecord {
                 id: EntityId(9),
                 name: "b".into(),
@@ -264,6 +266,9 @@ pub(crate) mod tests {
                 watered: Some(true),
                 network: Some(None),
                 pouring: None,
+                clogged: Some(false),
+                fouled: Some(false),
+                dirt: 0,
             }),
         }
     }

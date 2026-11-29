@@ -112,6 +112,12 @@ pub struct Tile {
     /// The teams with a pipe on the tile (Q67), as `wires` is of wires.
     /// Changed only by `World::lay_pipe`, `remove_pipe` and `clear_pipes`.
     pub pipes: BTreeSet<TeamId>,
+    /// The waste lying on it (Q69; `docs/10`, Waste on the ground): zero
+    /// or more, and zero from a map.
+    pub waste: Num,
+    /// The dirt in the water standing on it, in grains (`docs/10`, Dirty
+    /// water): `waste.grains` of them to a unit of waste, zero from a map.
+    pub dirt: u32,
     /// Per team; absent means no plans.
     pub plans: BTreeMap<TeamId, Plans>,
 }
@@ -129,11 +135,16 @@ pub enum Model {
     Tank,
     Spout,
     Aqueduct,
+    /// Waste's four (Q69; `docs/10`).
+    Landfill,
+    Composter,
+    Incinerator,
+    Purifier,
     Site,
 }
 
 impl Model {
-    pub const ALL: [Model; 11] = [
+    pub const ALL: [Model; 15] = [
         Model::Bot,
         Model::Printer,
         Model::Depot,
@@ -144,6 +155,10 @@ impl Model {
         Model::Tank,
         Model::Spout,
         Model::Aqueduct,
+        Model::Landfill,
+        Model::Composter,
+        Model::Incinerator,
+        Model::Purifier,
         Model::Site,
     ];
 
@@ -159,16 +174,22 @@ impl Model {
             Model::Tank => "tank",
             Model::Spout => "spout",
             Model::Aqueduct => "aqueduct",
+            Model::Landfill => "landfill",
+            Model::Composter => "composter",
+            Model::Incinerator => "incinerator",
+            Model::Purifier => "purifier",
             Model::Site => "site",
         }
     }
 
     /// The deployment a machine of the model runs: its name, or none for
-    /// a pylon, an aqueduct and a site, which run no program (Q42, Q62,
-    /// Q67).
+    /// a pylon, an aqueduct, a landfill, a composter and a site, which
+    /// run no program (Q42, Q62, Q67, Q69).
     pub fn deployment(self) -> Option<&'static str> {
         match self {
-            Model::Pylon | Model::Aqueduct | Model::Site => None,
+            Model::Pylon | Model::Aqueduct | Model::Landfill | Model::Composter | Model::Site => {
+                None
+            }
             m => Some(m.name()),
         }
     }
@@ -198,6 +219,10 @@ impl Model {
             "tank" => Some(Model::Tank),
             "spout" => Some(Model::Spout),
             "aqueduct" => Some(Model::Aqueduct),
+            "landfill" => Some(Model::Landfill),
+            "composter" => Some(Model::Composter),
+            "incinerator" => Some(Model::Incinerator),
+            "purifier" => Some(Model::Purifier),
             "site" => Some(Model::Site),
             _ => None,
         }
@@ -362,6 +387,17 @@ pub struct Machine {
     /// The way a spout pours, set by `pour` and `None` as built; `None`
     /// on every other model.
     pub pouring: Option<Dir>,
+    /// A building with no room in its store for the waste it would make,
+    /// or its water would bring (`docs/10`, Making it, and a clogged
+    /// building): cleared in the waste step, set there and in the
+    /// network step, and false as built.
+    pub clogged: bool,
+    /// A building whose need the last network step met with dirty water
+    /// (`docs/10`, Dirty water in a network); false as built.
+    pub fouled: bool,
+    /// The dirt in its tank's water, in grains (`docs/10`); zero as built
+    /// and on a model with no tank.
+    pub dirt: u32,
     /// `low_power` fell due during the machine's own slice, where its
     /// program is out of its body: the interpreter collects it after the
     /// call that caused it (`Host::take_raised`). Never set between calls.
@@ -393,11 +429,19 @@ impl Machine {
         self.is_building() && self.model != Model::Site && !self.watered
     }
 
-    /// A building that is dark or dry: its rules, its program and its
-    /// senses stop (`docs/08`, A dark building; `docs/09`, A dry
-    /// building). The two are apart, and either stops it.
+    /// A building with no room for its waste (`docs/10`, Making it, and
+    /// a clogged building): stopped as a dark one is, whatever its power
+    /// and its water.
+    pub fn is_clogged(&self) -> bool {
+        self.is_building() && self.model != Model::Site && self.clogged
+    }
+
+    /// A building that is dark, dry or clogged: its rules, its program
+    /// and its senses stop (`docs/08`, A dark building; `docs/09`, A dry
+    /// building; `docs/10`, Making it, and a clogged building). The
+    /// three are apart, and any stops it.
     pub fn is_stopped(&self) -> bool {
-        self.is_dark() || self.is_dry()
+        self.is_dark() || self.is_dry() || self.is_clogged()
     }
 
     pub fn busy(&self) -> Option<&'static str> {
@@ -495,6 +539,11 @@ pub struct MachineRecord {
     pub network: Option<Option<EntityId>>,
     /// A spout's `pouring`; absent on every other model.
     pub pouring: Option<Option<Dir>>,
+    /// A building's `clogged` and `fouled` (`docs/10`); absent on a bot.
+    pub clogged: Option<bool>,
+    pub fouled: Option<bool>,
+    /// The grains of dirt in its tank's water (`docs/10`).
+    pub dirt: u32,
 }
 
 impl MachineRecord {
@@ -524,6 +573,9 @@ impl MachineRecord {
             watered: m.is_building().then_some(m.watered),
             network: m.is_building().then_some(m.network),
             pouring: (m.model == Model::Spout).then_some(m.pouring),
+            clogged: m.is_building().then_some(m.clogged),
+            fouled: m.is_building().then_some(m.fouled),
+            dirt: m.dirt,
         }
     }
 }
@@ -551,13 +603,26 @@ pub struct TileMemory {
     pub wires: BTreeSet<TeamId>,
     /// The teams with a pipe on it, as last seen (Q67).
     pub pipes: BTreeSet<TeamId>,
+    /// The waste lying on it and the grains of dirt in its water, as
+    /// last seen (Q69; `docs/10`).
+    pub waste: Num,
+    pub dirt: u32,
     pub building: Option<MachineRecord>,
 }
 
 /// A team's deployments: one per model that runs a program (Q42, Q62,
-/// Q67).
-pub const DEPLOYMENTS: [&str; 8] = [
-    "bot", "printer", "depot", "solar", "charger", "pump", "tank", "spout",
+/// Q67, Q69).
+pub const DEPLOYMENTS: [&str; 10] = [
+    "bot",
+    "printer",
+    "depot",
+    "solar",
+    "charger",
+    "pump",
+    "tank",
+    "spout",
+    "incinerator",
+    "purifier",
 ];
 
 /// One grid's figures as a power step kept them (`docs/08`, The power
@@ -726,6 +791,8 @@ impl World {
                 overlay: None,
                 wires: BTreeSet::new(),
                 pipes: BTreeSet::new(),
+                waste: Num::ZERO,
+                dirt: 0,
                 plans: BTreeMap::new(),
             })
             .collect();
@@ -797,6 +864,8 @@ impl World {
                     overlay: None,
                     wires: BTreeSet::new(),
                     pipes: BTreeSet::new(),
+                    waste: Num::ZERO,
+                    dirt: 0,
                     building: None,
                 })
                 .collect();
@@ -880,6 +949,9 @@ impl World {
                     watered: m.watered,
                     network: m.network,
                     pouring: m.pouring,
+                    clogged: m.clogged,
+                    fouled: m.fouled,
+                    dirt: m.dirt,
                     low_power_due: m.low_power_due,
                     program: m.program.as_ref().map(|p| p.deep_copy()),
                     log: m.log.clone(),
@@ -1181,6 +1253,11 @@ impl World {
                 watered: model != Model::Bot && model != Model::Site,
                 network: None,
                 pouring: None,
+                // Every building is built unclogged and unfouled, its
+                // tank's water clean (`docs/10`).
+                clogged: false,
+                fouled: false,
+                dirt: 0,
                 low_power_due: false,
                 program,
                 log: Vec::new(),

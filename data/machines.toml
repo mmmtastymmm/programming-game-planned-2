@@ -5,14 +5,16 @@
 # fixtures, and the PR says why.
 
 [resource]
-# the resource table (Q22): one row per kind, in this order
-kinds = ["ore", "earth"]
+# the resource table (Q22): one row per kind, in this order. `waste` (Q69,
+# docs/10) has no deposit: buildings make it
+kinds = ["ore", "earth", "waste"]
 
 [deployment]
 # a team's deployments are one per model that runs a program — `bot`,
-# `printer`, `depot`, `solar`, `charger`, `pump`, `tank` and `spout` (Q42,
-# Q62, Q67); a pylon, an aqueduct and a site run none. This table holds
-# what is shared across them
+# `printer`, `depot`, `solar`, `charger`, `pump`, `tank`, `spout`,
+# `incinerator` and `purifier` (Q42, Q62, Q67, Q69); a pylon, an aqueduct,
+# a landfill, a composter and a site run none. This table holds what is
+# shared across them
 # the paint colors a plan may name (Q10)
 colors = ["red", "blue", "green", "yellow", "purple", "orange", "cyan", "magenta"]
 # the bot cap: this many bots per standing printer (Q24)
@@ -28,11 +30,14 @@ vision = 6
 hearing = 4
 health = 10
 death_threshold = -5
-capacity = { ore = 10, earth = 4 }
+# waste (Q69, docs/10) is carried and picked as earth is
+capacity = { ore = 10, earth = 4, waste = 4 }
 move_ticks = 2
 pick_ticks = 3
-pick_rate = { ore = 5, earth = 4 }
+pick_rate = { ore = 5, earth = 4, waste = 4 }
 drop_ticks = 1
+# putting the whole load of waste on a tile (Q69, docs/10, Hauling it)
+dump_ticks = 2
 # attack (Q25): range in tiles (squared before comparison), damage per hit,
 # ticks per attack
 attack_range = 1
@@ -87,7 +92,8 @@ vision = 8
 hearing = 6
 health = 60
 death_threshold = -30
-store = { ore = 0 }
+# no ore, and a small store for the waste it makes (Q69, docs/10)
+store = { ore = 0, waste = 10 }
 # built by bots (Q42): a printer site holds `cost`, plus `cost_step` for each
 # printer and other printer site the team has when it is placed. The map's
 # starting printer counts, so the cheapest site a team can place holds
@@ -126,6 +132,11 @@ tank = 2
 water_drain = "0.002"
 print_water = "0.008"
 well = "0.01"
+# waste (Q69, docs/10): a printer makes `print_waste` a tick while it
+# prints, into its store, and one with no room for it is clogged. A print
+# of 30 ticks makes 0.6, so a store of 10 clogs after some sixteen prints
+# nobody hauled away. A placeholder until the game is played
+print_waste = "0.02"
 
 [model.depot]
 vision = 4
@@ -254,6 +265,73 @@ deconstruct_ticks = 3
 defence_damage = 0
 span = 4
 
+[model.landfill]
+# only keeps waste (Q69, docs/10): a very large store for it, no program
+# and no deployment, as a pylon has none. The rest is the depot's row
+vision = 4
+hearing = 4
+health = 40
+death_threshold = -20
+store = { ore = 0, waste = 500 }
+cost = { ore = 40 }
+cost_step = { ore = 0 }
+build_ticks = 20
+deconstruct_ticks = 10
+defence_damage = 0
+
+[model.composter]
+# destroys `compost_rate` of the waste in its store every tick (Q69): at
+# 0.05, a full store of 40 in 800 ticks. No program and no deployment.
+# The rest is the depot's row
+vision = 4
+hearing = 4
+health = 40
+death_threshold = -20
+store = { ore = 0, waste = 40 }
+cost = { ore = 40 }
+cost_step = { ore = 0 }
+build_ticks = 20
+deconstruct_ticks = 10
+defence_damage = 0
+compost_rate = "0.05"
+
+[model.incinerator]
+# burns `burn_rate` of the waste in its store every tick and generates
+# only while it burns (Q69): a full store of 40 is 400 ticks of a solar
+# panel and a third. No battery and no drain. The rest is the charger's
+# row
+vision = 3
+hearing = 3
+health = 30
+death_threshold = -15
+store = { ore = 0, waste = 40 }
+cost = { ore = 30 }
+cost_step = { ore = 0 }
+build_ticks = 15
+deconstruct_ticks = 8
+defence_damage = 0
+generation = 4
+burn_rate = "0.1"
+
+[model.purifier]
+# passes water one way, from the network behind it to the one in front,
+# up to `purify_rate` levels a tick — a pump's rate — and strains its
+# dirt out into its store as waste (Q69). A small tank, and a `drain` its
+# grid must meet, as a pump's. The rest is the pump's row
+vision = 3
+hearing = 3
+health = 30
+death_threshold = -15
+store = { ore = 0, waste = 20 }
+cost = { ore = 30 }
+cost_step = { ore = 0 }
+build_ticks = 15
+deconstruct_ticks = 8
+defence_damage = 0
+drain = 1
+tank = 1
+purify_rate = "0.05"
+
 [model.site]
 # a site's store capacity is the price of what it becomes (Q42); its ranges
 # and health are these
@@ -306,6 +384,8 @@ move = 1
 move_to = 1
 pick = 1
 drop = 1
+# putting waste on the ground (Q69, docs/10)
+dump = 1
 recharge = 0
 build = 2
 build_nearest = 2

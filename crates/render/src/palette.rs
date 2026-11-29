@@ -428,6 +428,10 @@ pub fn body_half(model: Model) -> Vec3 {
         Model::Tank => Vec3::new(TANK_RADIUS, TANK_HALF, TANK_RADIUS),
         Model::Spout => SPOUT_POST,
         Model::Aqueduct => AQUEDUCT_DECK,
+        // Q69's four each take the nearest body until T54 draws them.
+        Model::Landfill | Model::Composter => body_half(Model::Depot),
+        Model::Incinerator => body_half(Model::Charger),
+        Model::Purifier => body_half(Model::Pump),
         Model::Site => Vec3::splat(0.35),
     }
 }
@@ -1234,15 +1238,28 @@ mod tests {
     }
 
     /// Each of Q67's four has a body of its own: no two of the buildings
-    /// a team builds share one's extents.
+    /// a team builds share one's extents — but Q69's four, which stand
+    /// in another's body until T54 draws them, and are then held to this
+    /// by dropping `STAND_INS`.
     #[test]
     fn every_building_has_a_body_of_its_own() {
+        const STAND_INS: [Model; 4] = [
+            Model::Landfill,
+            Model::Composter,
+            Model::Incinerator,
+            Model::Purifier,
+        ];
         let built: Vec<Model> = Model::ALL
             .into_iter()
             .filter(|m| !matches!(m, Model::Bot | Model::Site))
             .collect();
-        for (i, a) in built.iter().enumerate() {
-            for b in &built[i + 1..] {
+        let own: Vec<Model> = built
+            .iter()
+            .copied()
+            .filter(|m| !STAND_INS.contains(m))
+            .collect();
+        for (i, a) in own.iter().enumerate() {
+            for b in &own[i + 1..] {
                 assert_ne!(
                     body_half(*a),
                     body_half(*b),
