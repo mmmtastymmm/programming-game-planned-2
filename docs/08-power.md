@@ -208,7 +208,10 @@ In step 6 of the tick (`06`), for each team in order:
       `print_drain` for a printer whose `printing` is above zero. It keeps
       `min(generation, need)` of its own generation; the rest of its
       generation goes into the grid's **pool**; and what its need still
-      lacks is its **shortfall**.
+      lacks is its **shortfall**. A building whose model has a
+      `burn_rate` — the incinerator (Q69; `10`) — generates only in a
+      tick in which its store holds that much waste, which it burns
+      here; otherwise its generation this tick is nothing.
    2. *The shortfalls.* A building with no shortfall is **powered**. Each
       other, in turn: if the pool plus the charge in every battery on the
       grid covers its shortfall, the shortfall is paid — from the pool
@@ -266,8 +269,8 @@ Data keeps a printer from ever being dark for want of power (Charge and
 batteries, above). A flooded printer is dark (Q65; `09`), and the
 printer's entries here bind then. A building the water step floods is
 dark from that step, before the next power step runs. A **dry** building
-(Q67; `09`) is stopped in the same way by its water network, whatever
-its power.
+(Q67; `09`) is stopped in the same way by its water network, and a
+**clogged** one (Q69; `10`) by its own waste, whatever its power.
 
 ## Lines
 

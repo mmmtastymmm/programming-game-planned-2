@@ -15,8 +15,9 @@ in [docs/01-language.md](docs/01-language.md)'s parts, the machines' in
 [docs/05-progression.md](docs/05-progression.md), the architecture's in
 [docs/06-architecture.md](docs/06-architecture.md), the interface's in
 [docs/07-interface.md](docs/07-interface.md), power's in
-[docs/08-power.md](docs/08-power.md) and water's in
-[docs/09-water.md](docs/09-water.md); **everything still
+[docs/08-power.md](docs/08-power.md), water's in
+[docs/09-water.md](docs/09-water.md) and waste's in
+[docs/10-waste.md](docs/10-waste.md); **everything still
 undecided is in
 [docs/QUESTIONS.md](docs/QUESTIONS.md)**, which is the only place it may be — a
 list of open topics repeated here would drift on every ruling. The corpus

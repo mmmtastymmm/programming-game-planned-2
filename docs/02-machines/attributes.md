@@ -12,9 +12,9 @@ writable except through an action.
 | `id` | `num`, integral | the entity id, unique for the match, never reused |
 | `name` | `str` | the machine's name |
 | `kind` | `str` | `"bot"` or `"building"` |
-| `model` | `str` | `"bot"`, `"printer"`, `"depot"`, `"solar"`, `"charger"`, `"pylon"`, `"pump"`, `"tank"`, `"spout"`, `"aqueduct"` or `"site"` |
+| `model` | `str` | `"bot"`, `"printer"`, `"depot"`, `"solar"`, `"charger"`, `"pylon"`, `"pump"`, `"tank"`, `"spout"`, `"aqueduct"`, `"landfill"`, `"composter"`, `"incinerator"`, `"purifier"` or `"site"` |
 | `team` | `num`, integral | the team's number |
-| `deployment` | `str` or `None` | the model name whose bundle the machine runs — `"bot"` for every bot (Q42); `None` for a site, a pylon or an aqueduct |
+| `deployment` | `str` or `None` | the model name whose bundle the machine runs — `"bot"` for every bot (Q42); `None` for a site, a pylon, an aqueduct, a landfill or a composter |
 | `pos` | `(num, num)` | the tile it occupies, as `(x, y)`, integral |
 | `health` | `num` | current health; the model's maximum is in data |
 | `charge` | `num` | the charge its battery holds (`08`); zero on a model with no battery |
@@ -34,4 +34,7 @@ writable except through an action.
 | `tank` | `num` | the most its tank holds, in levels: its model's `tank` in data, zero where data gives none (`09`) |
 | `watered` | `bool` | whether the last network step watered the building or left it dry (`09`); `False` on a site; absent on a bot |
 | `network` | `num`, integral, or `None` | the label of the network the last network step found the building on (`09`); `None` on a site; absent on a bot |
-| `pouring` | `str` or `None` | the direction a spout pours in, `"n"`, `"e"`, `"s"` or `"w"`, set by `pour`, or `None`, which it is when built (`09`); absent on every other model |
+| `pouring` | `str` or `None` | the direction a spout pours in, or a purifier passes water in (Q69; `10`), `"n"`, `"e"`, `"s"` or `"w"`, set by `pour`, or `None`, which it is when built (`09`); absent on every other model |
+| `clogged` | `bool` | whether the building last had waste to put in its store and no room for all of it — what it would make, or the dirt of water it would use or pass — and so is stopped (`10`, Q69); absent on a bot |
+| `fouled` | `bool` | whether the last network step met the building's need with dirty water (`10`); absent on a bot |
+| `dirt` | `num` | the dirt in the water its tank holds, in units of waste (`10`); zero where it has no tank |

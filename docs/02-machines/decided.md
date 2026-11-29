@@ -153,3 +153,8 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   `aqueduct`; the attributes `water`, `tank`, `watered`, `network` and
   `pouring`; the senses `water()` and `pipes()`; and the actions `pipe`,
   `unpipe` and `pour`.
+- **Buildings make waste, and bots haul it (Q69).** The ruling is
+  [10-waste](../10-waste.md)'s. This doc carries the rows it adds to a
+  machine: the resource `waste`; the models `landfill`, `composter`,
+  `incinerator` and `purifier`; the attributes `clogged`, `fouled` and
+  `dirt`; the action `dump`; and what `pick` and `drop` do with waste.
