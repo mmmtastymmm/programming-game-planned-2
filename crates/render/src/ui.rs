@@ -15,6 +15,7 @@ use crate::outlines::TeamColors;
 use crate::palette::{Frame, Interface, paint_color};
 use crate::power;
 use crate::view::{self, Entities};
+use crate::water;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use sim::world::TileState;
@@ -407,6 +408,10 @@ pub fn panels(
     }
 }
 
+/// The width of the column the strip's row heads stand in: the widest,
+/// `B building`, in the strong face.
+const STRIP_HEAD: f32 = 84.0;
+
 fn tools(ui: &mut egui::Ui, driver: &mut DriverResource, state: &mut ViewState, rows: &MarkRows) {
     let d = &mut driver.0;
     if ui
@@ -433,36 +438,49 @@ fn tools(ui: &mut egui::Ui, driver: &mut DriverResource, state: &mut ViewState, 
         ui.small("the mark tools rest while the map shows a fork");
         ui.small("show the match in the banner brings them back");
     }
-    // The strip (Q37, Q62): a row per kind from data, each ending in
-    // clear; `B`/`P`/`O`/`C` pick the row the digits index.
+    // The strip (Q37, Q62, Q67): a row per kind from data, each ending
+    // in clear; `B`/`P`/`O`/`C`/`T`/`G` pick the row the digits index.
+    // A digit reaches a row's first nine entries, which carry it; a click
+    // arms any, and is the only way to one past the ninth. Each row's
+    // head stands in a column of its own, so a row too long for the
+    // window — the building row, with ten entries — wraps under its own
+    // first entry and is not taken for the next row.
     for plan in ROWS.into_iter().filter(|_| !resting) {
-        ui.horizontal_wrapped(|ui| {
-            let head = format!("{} {}", marks::row_key(plan), plan.name());
-            if ui.selectable_label(state.row == Some(plan), head).clicked() {
-                state.row = Some(plan);
-            }
-            for (i, entry) in rows.entries(plan).into_iter().enumerate() {
-                let tool = Tool::Mark(plan, entry.clone());
-                let mut text = egui::RichText::new(format!(
-                    "{} {}",
-                    i + 1,
-                    entry.as_deref().unwrap_or("clear")
-                ));
-                if plan == PlanKind::Paint
-                    && let Some(c) = &entry
-                {
-                    let c = paint_color(c).to_srgba();
-                    text = text.color(egui::Color32::from_rgb(
-                        (c.red * 255.0) as u8,
-                        (c.green * 255.0) as u8,
-                        (c.blue * 255.0) as u8,
-                    ));
-                }
-                if ui.selectable_label(state.tool == tool, text).clicked() {
-                    state.tool = marks::toggle(&state.tool, tool);
-                    state.row = Some(plan);
-                }
-            }
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(STRIP_HEAD, 0.0),
+                egui::Layout::left_to_right(egui::Align::Min),
+                |ui| {
+                    ui.set_min_width(STRIP_HEAD);
+                    let head = format!("{} {}", marks::row_key(plan), plan.name());
+                    let head = egui::RichText::new(head).strong();
+                    if ui.selectable_label(state.row == Some(plan), head).clicked() {
+                        state.row = Some(plan);
+                    }
+                },
+            );
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, entry) in rows.entries(plan).into_iter().enumerate() {
+                        let tool = Tool::Mark(plan, entry.clone());
+                        let mut text = egui::RichText::new(marks::entry_label(i, entry.as_deref()));
+                        if plan == PlanKind::Paint
+                            && let Some(c) = &entry
+                        {
+                            let c = paint_color(c).to_srgba();
+                            text = text.color(egui::Color32::from_rgb(
+                                (c.red * 255.0) as u8,
+                                (c.green * 255.0) as u8,
+                                (c.blue * 255.0) as u8,
+                            ));
+                        }
+                        if ui.selectable_label(state.tool == tool, text).clicked() {
+                            state.tool = marks::toggle(&state.tool, tool);
+                            state.row = Some(plan);
+                        }
+                    }
+                });
+            });
         });
     }
     if !resting {
@@ -522,6 +540,12 @@ fn inspector(
                         ui.label(format!("health {}", r.health.to_decimal()));
                         // Power (Q62): its charge, and whether it is out.
                         for line in power::machine_lines(r, tuning.battery_of(r.model)) {
+                            ui.label(line);
+                        }
+                        // Water (Q67): what its tank holds, whether it
+                        // is dry, its network, and which way it pours.
+                        let tank = tuning.tank_of(r.model);
+                        for line in water::machine_lines(r, tank, tuning.parts) {
                             ui.label(line);
                         }
                         match r.busy {
@@ -633,6 +657,11 @@ fn inspector(
                                     mem.wires.iter().map(|t| format!("team {}", t.0)).collect();
                                 ui.small(format!("wire: {}", teams.join(", ")));
                             }
+                            if !mem.pipes.is_empty() {
+                                let teams: Vec<String> =
+                                    mem.pipes.iter().map(|t| format!("team {}", t.0)).collect();
+                                ui.small(format!("pipe: {}", teams.join(", ")));
+                            }
                             if let Some(b) = &mem.building {
                                 ui.small(format!("{} of team {}", b.name, b.team.0));
                             }
@@ -686,6 +715,10 @@ fn inspector(
                 if t.id == player {
                     for g in &t.grids {
                         ui.small(power::grid_line(g, d.shown_speed()));
+                    }
+                    // And its water networks (Q67), in levels.
+                    for n in &t.networks {
+                        ui.small(water::network_line(n, tuning.parts, d.shown_speed()));
                     }
                 }
             }

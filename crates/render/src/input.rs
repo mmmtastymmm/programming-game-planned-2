@@ -27,8 +27,8 @@ const DIGITS: [KeyCode; 9] = [
     KeyCode::Digit9,
 ];
 
-/// Keys: `B`/`P`/`O` pick a row of the mark strip and `1`–`9` arm an entry
-/// in it (Q37), `Escape` disarms, speed with `-`/`=`, `Shift+D` deploys,
+/// Keys: `B`/`P`/`O`/`C`/`T`/`G` pick a row of the mark strip and `1`–`9`
+/// arm one of its first nine entries (Q37, Q67), `Escape` disarms, speed with `-`/`=`, `Shift+D` deploys,
 /// `L` toggles the log, `Shift+R` resigns. While a fork is open, `F4` to
 /// `F9` are the debugger's steps (`docs/07`, Stepping).
 pub fn keys(
@@ -83,6 +83,8 @@ pub fn keys(
         (KeyCode::KeyO, PlanKind::Overlay),
         // For cable: `W` pans the camera (Q62).
         (KeyCode::KeyC, PlanKind::Wire),
+        // Pipe (Q67): `P` is paint.
+        (KeyCode::KeyT, PlanKind::Pipe),
         // The ground (Q65): a height for bots to dig or fill to.
         (KeyCode::KeyG, PlanKind::Ground),
     ] {
@@ -93,7 +95,7 @@ pub fn keys(
     if let Some(row) = state.row.filter(|_| !resting) {
         for (i, key) in DIGITS.iter().enumerate() {
             if keys.just_pressed(*key)
-                && let Some(tool) = rows.pick(row, i + 1, &state.tool)
+                && let Some(tool) = rows.key(row, i + 1, &state.tool)
             {
                 state.tool = tool;
             }
@@ -289,7 +291,7 @@ fn mark_tiles(
         .find(|t| t.id == player)
         .map(|t| t.plans.iter().cloned().collect())
         .unwrap_or_default();
-    let wired = driver.wired();
+    let (wired, piped) = (driver.wired(), driver.piped());
     let mut skipped = 0;
     for p in tiles {
         let on_map = (min.x..=max.x).contains(&p.x) && (min.y..=max.y).contains(&p.y);
@@ -299,15 +301,19 @@ fn mark_tiles(
         // Paint and overlay only on ground the team has seen (Q49): a
         // stroke over rock, water or fog marks the rest and skips those.
         if let CommandKind::Mark { at, plan, value } = &kind {
-            // A wire plan only where it would change the tile (Q62): the
-            // sim would drop the rest on their tick.
-            let idle_wire = *plan == sim::PlanKind::Wire
-                && !marks::wire_changes(
-                    value.is_some(),
-                    wired.contains(at),
-                    held.get(at).is_some_and(|h| h.wire.is_some()),
-                );
-            if driver.may_plan(*at, *plan).is_err() || idle_wire {
+            // A wire plan, and a pipe plan, only where it would change
+            // the tile (Q62, Q67): the sim would drop the rest on their
+            // tick.
+            let idle = marks::idle(
+                *plan,
+                value.is_some(),
+                marks::Laid {
+                    wired: wired.contains(at),
+                    piped: piped.contains(at),
+                    held: held.get(at),
+                },
+            );
+            if driver.may_plan(*at, *plan).is_err() || idle {
                 skipped += 1;
                 continue;
             }
@@ -316,7 +322,7 @@ fn mark_tiles(
     }
     if skipped > 0 {
         state.status = format!(
-            "skipped {skipped} tile(s): paint, overlays and wire go only on ground your team has seen, and wire only where it would change the tile"
+            "skipped {skipped} tile(s): paint, overlays, wire and pipe go only on ground your team has seen, and wire and pipe only where they would change the tile"
         );
     }
 }

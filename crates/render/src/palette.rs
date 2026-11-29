@@ -145,6 +145,15 @@ impl Interface {
     }
 }
 
+/// How wide a wire's line is drawn on its tile, and a pipe's, which is
+/// the wider (Q62, Q67): the view lays each in a lane clear of the other.
+pub const WIRE_WIDTH: f32 = 0.05;
+pub const PIPE_WIDTH: f32 = 0.09;
+
+/// Water's color where the network carries it (Q67): brighter than the
+/// sheet a lake is drawn as, so that a pipe reads on wet ground too.
+pub const PIPE_COLOR: Color = Color::srgb(0.2, 0.6, 1.0);
+
 /// A paint colour by its name in `data/machines.toml`.
 pub fn paint_color(name: &str) -> Color {
     match name {
@@ -265,6 +274,85 @@ fn flood_image() -> Image {
     )
 }
 
+/// The mark over a dry building (`docs/07`; Q67): a drop of water struck
+/// through, as the bolt is over a dark one, drawn here with pixels that
+/// are fully there or not at all.
+fn dry_image() -> Image {
+    const SIZE: u32 = 32;
+    let near = |p: Vec2, a: Vec2, b: Vec2| -> f32 {
+        let ab = b - a;
+        let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+        (p - (a + ab * t)).length()
+    };
+    // The drop: a round belly, and above it sides that close to a point.
+    let (belly, radius, tip) = (Vec2::new(16.0, 19.5), 8.0, 3.0);
+    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let strike = near(p, Vec2::new(4.0, 27.0), Vec2::new(28.0, 5.0)) < 1.7;
+            let in_belly = (p - belly).length() < radius;
+            let in_point = (tip..belly.y).contains(&p.y)
+                && (p.x - belly.x).abs() < radius * (p.y - tip) / (belly.y - tip);
+            data.extend_from_slice(if strike {
+                &[235, 50, 40, 255]
+            } else if in_belly || in_point {
+                &[70, 170, 255, 255]
+            } else {
+                &[0, 0, 0, 0]
+            });
+        }
+    }
+    Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// An aqueduct's trough as half extents, and how far its two legs reach
+/// down from under it to the ground (Q67).
+pub const AQUEDUCT_DECK: Vec3 = Vec3::new(0.42, 0.05, 0.15);
+pub const AQUEDUCT_LEGS: f32 = 0.7;
+
+/// An aqueduct's body (Q67): a trough carried on two legs, an arch a
+/// pylon's thin mast is not taken for. Its origin is the trough's centre,
+/// and its feet are [`AQUEDUCT_LEGS`] below the trough's underside.
+pub fn aqueduct_mesh() -> Mesh {
+    let mut arch = Mesh::from(Cuboid::from_size(2.0 * AQUEDUCT_DECK));
+    let leg = Cuboid::new(0.1, AQUEDUCT_LEGS, 2.0 * AQUEDUCT_DECK.z - 0.04);
+    for side in [-1.0, 1.0] {
+        let at = Vec3::new(
+            side * (AQUEDUCT_DECK.x - 0.08),
+            -AQUEDUCT_DECK.y - AQUEDUCT_LEGS / 2.0,
+            0.0,
+        );
+        // Three boxes of one primitive carry the same attributes, so
+        // there is nothing for the merge to refuse.
+        arch.merge(&Mesh::from(leg).translated_by(at))
+            .expect("boxes merge");
+    }
+    arch
+}
+
+/// A tank's drum as a radius and a half height, and how far its lid and
+/// its foot each stand in from an end, between which its fill shows
+/// (Q67).
+pub const TANK_RADIUS: f32 = 0.36;
+pub const TANK_HALF: f32 = 0.3;
+pub const TANK_RIM: f32 = 0.05;
+
+/// A spout's post as half extents, and how far above the post's centre
+/// its arm swings out (Q67).
+pub const SPOUT_POST: Vec3 = Vec3::new(0.11, 0.22, 0.11);
+pub const SPOUT_ARM: f32 = 0.16;
+
 /// How far a ramp runs out from the foot of the step it climbs, and half
 /// its width, in tiles (Q65).
 pub const RAMP_RUN: f32 = 0.45;
@@ -332,10 +420,14 @@ pub fn body_half(model: Model) -> Vec3 {
         // Q62: the panel's foot, under its tilted plate; the charger, a
         // squat block; the pylon, a thin mast.
         Model::Solar => Vec3::new(0.25, 0.04, 0.15),
-        // Q67's four each take the nearest body until T49 draws them.
-        Model::Charger | Model::Pump | Model::Spout => Vec3::new(0.3, 0.2, 0.3),
-        Model::Pylon | Model::Aqueduct => Vec3::new(0.05, 0.45, 0.05),
-        Model::Tank => body_half(Model::Depot),
+        Model::Charger => Vec3::new(0.3, 0.2, 0.3),
+        Model::Pylon => Vec3::new(0.05, 0.45, 0.05),
+        // Q67: the pump, a low drum; the tank, a tall one; the spout, a
+        // post; the aqueduct, the trough its legs carry.
+        Model::Pump => Vec3::new(0.28, 0.15, 0.28),
+        Model::Tank => Vec3::new(TANK_RADIUS, TANK_HALF, TANK_RADIUS),
+        Model::Spout => SPOUT_POST,
+        Model::Aqueduct => AQUEDUCT_DECK,
         Model::Site => Vec3::splat(0.35),
     }
 }
@@ -520,8 +612,31 @@ pub struct Palette {
     pub panel_plate: Handle<Mesh>,
     pub charger_block: Handle<Mesh>,
     pub pylon_mast: Handle<Mesh>,
+    /// A pipe on its tile (Q67), as a wire is, and wider: the joint at the
+    /// centre, and the line from the centre to an edge.
+    pub pipe_node: Handle<Mesh>,
+    pub pipe_line: Handle<Mesh>,
+    /// A pipe plan's see-through line and a plan to clear one, hatched:
+    /// a mesh each, as a wire plan's are, since either may lie over
+    /// paint, over the other kind's plan and over a wire plan
+    /// (`crates/render/CLAUDE.md`). They lie across a wire plan's line.
+    pub pipe_plan_bar: Handle<Mesh>,
+    pub pipe_hatch_bar: Handle<Mesh>,
+    /// The water network's bodies (Q67): a pump's low drum, the riser on
+    /// it and its handle; a tank's drum, its lid and foot, and the sleeve
+    /// its fill is drawn as; a spout's post; an aqueduct's arch.
+    pub pump_drum: Handle<Mesh>,
+    pub pump_riser: Handle<Mesh>,
+    pub tank_drum: Handle<Mesh>,
+    pub tank_rim: Handle<Mesh>,
+    pub tank_sleeve: Handle<Mesh>,
+    pub spout_post: Handle<Mesh>,
+    pub aqueduct_arch: Handle<Mesh>,
     /// The quad the power mark is drawn on.
     pub power_quad: Handle<Mesh>,
+    /// The dry mark's quad (Q67): the power mark's, set off to the other
+    /// side from the flooded mark's, so that all three show together.
+    pub dry_quad: Handle<Mesh>,
     /// The flooded mark's quad (Q65): the power mark's, set off to one
     /// side of the machine as the screen has it, so the two show together
     /// over a flooded building, which is dark too.
@@ -604,8 +719,19 @@ pub struct Palette {
     pub gauge_bg_mat: Handle<StandardMaterial>,
     pub gauge_fill_mat: Handle<StandardMaterial>,
     pub charge_fill_mat: Handle<StandardMaterial>,
+    /// Water's color where the network carries it (Q67): a pipe, an
+    /// aqueduct's lines, and the water each of the four bodies shows.
+    /// Flat and opaque, as a wire's is, so it is no see-through layer over
+    /// paint; `pipe_off_mat` is the dimmed one for the player's own pipe
+    /// that is part of no network.
+    pub pipe_mat: Handle<StandardMaterial>,
+    pub pipe_off_mat: Handle<StandardMaterial>,
+    /// A tank's drum, dark, so that its fill shows against it.
+    pub tank_mat: Handle<StandardMaterial>,
     /// The struck-through bolt over a flat bot and a dark building.
     pub bolt_mat: Handle<StandardMaterial>,
+    /// The struck-through drop over a dry building.
+    pub dry_mat: Handle<StandardMaterial>,
     /// The waves over a flooded machine.
     pub flood_mat: Handle<StandardMaterial>,
     /// The earth under a raised tile, and water (Q65).
@@ -759,14 +885,32 @@ impl Palette {
             lens_glass: meshes.add(Cylinder::new(LENS_GLASS_RADIUS, LENS_GLASS_LEN)),
             segment: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
             wire_node: meshes.add(Cuboid::new(0.26, 0.012, 0.1)),
-            wire_line: meshes.add(Cuboid::new(0.05, 0.012, 0.5)),
+            wire_line: meshes.add(Cuboid::new(WIRE_WIDTH, 0.012, 0.5)),
             wire_plan_bar: meshes.add(Cuboid::new(0.7, 0.012, 0.14)),
             wire_hatch_bar: meshes.add(Cuboid::new(0.7, 0.012, 0.14)),
             panel_foot: meshes.add(Cuboid::from_size(2.0 * body_half(Model::Solar))),
             panel_plate: meshes.add(Cuboid::new(0.8, 0.04, 0.62)),
             charger_block: meshes.add(Cuboid::from_size(2.0 * body_half(Model::Charger))),
             pylon_mast: meshes.add(Cylinder::new(0.05, 0.9)),
+            pipe_node: meshes.add(Cuboid::new(0.14, 0.006, 0.14)),
+            pipe_line: meshes.add(Cuboid::new(PIPE_WIDTH, 0.006, 0.5)),
+            pipe_plan_bar: meshes.add(Cuboid::new(0.2, 0.012, 0.7)),
+            pipe_hatch_bar: meshes.add(Cuboid::new(0.2, 0.012, 0.7)),
+            pump_drum: meshes.add(Cylinder::new(
+                body_half(Model::Pump).x,
+                2.0 * body_half(Model::Pump).y,
+            )),
+            pump_riser: meshes.add(Cylinder::new(0.11, 0.22)),
+            tank_drum: meshes.add(Cylinder::new(TANK_RADIUS, 2.0 * TANK_HALF)),
+            tank_rim: meshes.add(Cylinder::new(TANK_RADIUS + 0.035, TANK_RIM)),
+            // A unit high, scaled to the fill; just proud of the drum.
+            tank_sleeve: meshes.add(Cylinder::new(TANK_RADIUS + 0.012, 1.0)),
+            spout_post: meshes.add(Cuboid::from_size(2.0 * SPOUT_POST)),
+            aqueduct_arch: meshes.add(aqueduct_mesh()),
             power_quad: meshes.add(Rectangle::new(0.42, 0.42)),
+            dry_quad: meshes.add(
+                Mesh::from(Rectangle::new(0.42, 0.42)).translated_by(Vec3::new(-0.46, 0.0, 0.0)),
+            ),
             flood_quad: meshes.add(
                 Mesh::from(Rectangle::new(0.42, 0.42)).translated_by(Vec3::new(0.46, 0.0, 0.0)),
             ),
@@ -902,6 +1046,26 @@ impl Palette {
                 cull_mode: None,
                 ..default()
             }),
+            pipe_mat: plain(materials, PIPE_COLOR, true),
+            pipe_off_mat: plain(
+                materials,
+                (PIPE_COLOR.to_linear() * 0.3).with_alpha(1.0).into(),
+                true,
+            ),
+            tank_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.16, 0.18, 0.22),
+                metallic: 0.3,
+                perceptual_roughness: 0.6,
+                ..default()
+            }),
+            dry_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(assets.add(dry_image())),
+                alpha_mode: AlphaMode::Mask(0.5),
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            }),
             bolt_mat: materials.add(StandardMaterial {
                 base_color_texture: Some(assets.add(bolt_image())),
                 alpha_mode: AlphaMode::Mask(0.5),
@@ -1031,6 +1195,67 @@ mod tests {
             assert!(p.x.abs() <= RAMP_HALF && (-0.5..=0.0).contains(&p.z));
             let at_edge = p.z == -0.5;
             assert!(p.y == 0.0 || (at_edge && p.y == LEVEL_RISE), "{p}");
+        }
+    }
+
+    /// An aqueduct's arch is its trough and two legs, standing on feet
+    /// [`AQUEDUCT_LEGS`] under the trough and no wider than its tile.
+    #[test]
+    fn the_aqueduct_is_a_trough_on_two_legs() {
+        let mesh = aqueduct_mesh();
+        let positions: Vec<Vec3> = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|a| a.as_float3())
+            .unwrap()
+            .iter()
+            .map(|p| Vec3::from_array(*p))
+            .collect();
+        assert_eq!(positions.len(), 3 * 24, "three boxes");
+        let low = positions.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let high = positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        assert!(
+            (low + AQUEDUCT_DECK.y + AQUEDUCT_LEGS).abs() < 1e-6,
+            "{low}"
+        );
+        assert!((high - AQUEDUCT_DECK.y).abs() < 1e-6, "{high}");
+        assert!(
+            positions
+                .iter()
+                .all(|p| p.x.abs() <= 0.5 && p.z.abs() <= 0.5)
+        );
+        // Nothing but the two legs under the trough: the way through is
+        // open, which is what makes it an arch.
+        assert!(
+            positions
+                .iter()
+                .filter(|p| p.y < -AQUEDUCT_DECK.y - 1e-6)
+                .all(|p| p.x.abs() > 0.2)
+        );
+    }
+
+    /// Each of Q67's four has a body of its own: no two of the buildings
+    /// a team builds share one's extents.
+    #[test]
+    fn every_building_has_a_body_of_its_own() {
+        let built: Vec<Model> = Model::ALL
+            .into_iter()
+            .filter(|m| !matches!(m, Model::Bot | Model::Site))
+            .collect();
+        for (i, a) in built.iter().enumerate() {
+            for b in &built[i + 1..] {
+                assert_ne!(
+                    body_half(*a),
+                    body_half(*b),
+                    "{} and {}",
+                    a.name(),
+                    b.name()
+                );
+            }
+        }
+        // And each stays on its tile.
+        for m in built {
+            let half = body_half(m);
+            assert!(half.x <= 0.5 && half.z <= 0.5, "{}", m.name());
         }
     }
 

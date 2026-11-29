@@ -1,5 +1,5 @@
-//! The mark tools (`docs/07`, Marks; Q37, Q44): the strip's three rows
-//! from data, picking an entry from the keys, the tiles a drag crosses or
+//! The mark tools (`docs/07`, Marks; Q37, Q44): the strip's rows from
+//! data, picking an entry from the keys, the tiles a drag crosses or
 //! a `Shift`+drag's rectangle fills, and the command marking a tile
 //! becomes. Plain Rust, so it is tested headless;
 //! `input.rs`, `ui.rs` and `view.rs` are the Bevy half.
@@ -10,15 +10,20 @@ use sim::world::{Plan, Plans};
 use sim::{CommandKind, PlanKind, Sim, TilePos};
 
 /// The strip: a row per plan kind, in the order the screen shows them.
-pub const ROWS: [PlanKind; 5] = [
+pub const ROWS: [PlanKind; 6] = [
     PlanKind::Building,
     PlanKind::Paint,
     PlanKind::Overlay,
     PlanKind::Wire,
+    PlanKind::Pipe,
     PlanKind::Ground,
 ];
 
-/// The key that picks a row: `B`, `P`, `O`, `C` or `G`.
+/// How many of a row's entries a digit reaches: `1`–`9`. An entry past
+/// the ninth is armed by a click (Q67).
+pub const DIGITS: usize = 9;
+
+/// The key that picks a row: `B`, `P`, `O`, `C`, `T` or `G`.
 pub fn row_key(plan: PlanKind) -> char {
     match plan {
         PlanKind::Building => 'B',
@@ -27,7 +32,8 @@ pub fn row_key(plan: PlanKind) -> char {
         // For cable, since `W` pans the camera (Q62).
         PlanKind::Wire => 'C',
         PlanKind::Ground => 'G',
-        // The pipe row's key (Q67); T49 puts the row on the strip.
+        // For tube, as near as the keys left come to pipe: `P` is paint
+        // (Q67).
         PlanKind::Pipe => 'T',
     }
 }
@@ -49,7 +55,7 @@ pub struct MarkRows {
     pub paint: Vec<String>,
     pub overlay: Vec<String>,
     pub wire: Vec<String>,
-    /// The pipe row (Q67), which T49 puts on the strip.
+    /// The pipe row (Q67): the pipe, as the wire row holds the wire.
     pub pipe: Vec<String>,
     /// The ground row's tools: [`LOWER`], [`RAISE`] and [`LEVEL`].
     pub ground: Vec<String>,
@@ -85,12 +91,34 @@ impl MarkRows {
         values.iter().cloned().map(Some).chain([None]).collect()
     }
 
-    /// The tool `1`–`9` picks in `row`: entry `n`, counted from one, or the
-    /// tool disarmed if that entry is already armed. Out of range picks
-    /// nothing.
+    /// The tool that entry `n` of `row`, counted from one, arms, or the
+    /// tool disarmed if that entry is already armed: what a click on it
+    /// picks, and `1`–`9` for the first nine ([`MarkRows::key`]). Out of
+    /// range picks nothing.
     pub fn pick(&self, row: PlanKind, n: usize, current: &Tool) -> Option<Tool> {
         let value = self.entries(row).get(n.checked_sub(1)?)?.clone();
         Some(toggle(current, Tool::Mark(row, value)))
+    }
+
+    /// What digit `n` picks in `row`: [`MarkRows::pick`] for `1`–`9`, and
+    /// nothing for any other number, since no key reaches further.
+    pub fn key(&self, row: PlanKind, n: usize, current: &Tool) -> Option<Tool> {
+        (1..=DIGITS)
+            .contains(&n)
+            .then(|| self.pick(row, n, current))
+            .flatten()
+    }
+}
+
+/// What the strip writes on entry `index` of a row, counted from zero:
+/// its name, or `clear`, after the digit that arms it — and no digit past
+/// the ninth, which only a click arms (Q67).
+pub fn entry_label(index: usize, entry: Option<&str>) -> String {
+    let name = entry.unwrap_or("clear");
+    if index < DIGITS {
+        format!("{} {name}", index + 1)
+    } else {
+        name.to_string()
     }
 }
 
@@ -244,9 +272,11 @@ pub fn describe(plans: &Plans) -> String {
     ROWS.into_iter()
         .filter_map(|kind| {
             slot(plans, kind).as_ref().map(|p| match p {
-                // A wire has no kinds: its plan reads `wire`, not
-                // `wire wire`.
-                Plan::Set(_) if kind == PlanKind::Wire => kind.name().to_string(),
+                // A wire has no kinds, nor a pipe: its plan reads `wire`,
+                // not `wire wire`.
+                Plan::Set(_) if matches!(kind, PlanKind::Wire | PlanKind::Pipe) => {
+                    kind.name().to_string()
+                }
                 Plan::Set(v) => format!("{} {v}", kind.name()),
                 Plan::Clear => format!("{} clear", kind.name()),
             })
@@ -262,6 +292,37 @@ pub fn describe(plans: &Plans) -> String {
 /// on their tick; the strip does not offer them.
 pub fn wire_changes(lay: bool, wired: bool, holds_plan: bool) -> bool {
     if lay { !wired } else { wired || holds_plan }
+}
+
+/// Whether a pipe mark would change anything on a tile (`docs/09`, Pipes;
+/// Q67): a wire's rule in every respect ([`wire_changes`]), by the team's
+/// pipe and its pipe plan — a plan to lay one only where its pipe does not
+/// lie, a plan to clear one only where it does, and a clear over a pipe
+/// plan withdrawing it.
+pub fn pipe_changes(lay: bool, piped: bool, holds_plan: bool) -> bool {
+    wire_changes(lay, piped, holds_plan)
+}
+
+/// What a wire or a pipe mark has to go on, on one tile: whether the
+/// team's wire lies there, whether its pipe does, and its plans there.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Laid<'a> {
+    pub wired: bool,
+    pub piped: bool,
+    pub held: Option<&'a Plans>,
+}
+
+/// Whether a mark of `plan` would leave its tile as it is, so that the
+/// strip neither sends it nor shows its ghost: a wire mark by
+/// [`wire_changes`], a pipe mark by [`pipe_changes`], and no other kind,
+/// which the sim takes wherever it may be planned. `lay` is the mark of a
+/// value, and not the row's clear.
+pub fn idle(plan: PlanKind, lay: bool, on: Laid) -> bool {
+    match plan {
+        PlanKind::Wire => !wire_changes(lay, on.wired, on.held.is_some_and(|h| h.wire.is_some())),
+        PlanKind::Pipe => !pipe_changes(lay, on.piped, on.held.is_some_and(|h| h.pipe.is_some())),
+        _ => false,
+    }
 }
 
 /// The plans the armed tool would leave on a tile, for its ghost under the
@@ -318,8 +379,7 @@ mod tests {
                 Some("solar".into()),
                 Some("charger".into()),
                 Some("pylon".into()),
-                // Q67's four, as the data lists them; T49 arms the
-                // entries past the ninth.
+                // Q67's four, as the data lists them.
                 Some("pump".into()),
                 Some("tank".into()),
                 Some("spout".into()),
@@ -345,7 +405,14 @@ mod tests {
             ]
         );
         assert_eq!(r.height_max, 9);
-        assert_eq!(ROWS.map(row_key), ['B', 'P', 'O', 'C', 'G']);
+        // The pipe row (Q67): the pipe, and its clear, as the wire's.
+        assert_eq!(r.entries(PlanKind::Pipe), vec![Some("pipe".into()), None]);
+        assert_eq!(ROWS.map(row_key), ['B', 'P', 'O', 'C', 'T', 'G']);
+        // Every row is on the strip, each on a key of its own.
+        let mut keys = ROWS.map(row_key).to_vec();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), ROWS.len());
     }
 
     #[test]
@@ -469,14 +536,144 @@ mod tests {
         );
         assert_eq!(r.pick(PlanKind::Paint, 1, &paint_red), Some(Tool::Select));
         // The building row holds Q67's four now, so its clear is its
-        // tenth entry, past what a digit reaches; T49 arms it by a click.
+        // tenth entry, past what a digit reaches: a click arms it, and
+        // a second click disarms it.
+        let clear = Tool::Mark(PlanKind::Building, None);
         assert_eq!(
             r.pick(PlanKind::Building, 10, &paint_red),
-            Some(Tool::Mark(PlanKind::Building, None)),
+            Some(clear.clone()),
             "the last entry is clear"
         );
+        assert_eq!(r.pick(PlanKind::Building, 10, &clear), Some(Tool::Select));
         assert_eq!(r.pick(PlanKind::Building, 11, &Tool::Select), None);
         assert_eq!(r.pick(PlanKind::Paint, 0, &Tool::Select), None);
+    }
+
+    #[test]
+    fn a_digit_reaches_nine_entries_and_a_click_the_rest() {
+        let r = rows();
+        let building = r.entries(PlanKind::Building);
+        assert!(building.len() > DIGITS, "the row this is about");
+        // The ninth by its digit, as by a click.
+        let ninth = Tool::Mark(PlanKind::Building, Some("aqueduct".into()));
+        assert_eq!(
+            r.key(PlanKind::Building, 9, &Tool::Select),
+            Some(ninth.clone())
+        );
+        assert_eq!(r.key(PlanKind::Building, 9, &ninth), Some(Tool::Select));
+        // No digit is a tenth, and none is a nought.
+        assert_eq!(r.key(PlanKind::Building, 10, &Tool::Select), None);
+        assert_eq!(r.key(PlanKind::Building, 0, &Tool::Select), None);
+        // Every entry of every row is armed by a click on it, and the
+        // strip writes a digit on those a digit arms and on no other.
+        for row in ROWS {
+            for (i, entry) in r.entries(row).into_iter().enumerate() {
+                let tool = Tool::Mark(row, entry.clone());
+                assert_eq!(r.pick(row, i + 1, &Tool::Select), Some(tool.clone()));
+                let label = entry_label(i, entry.as_deref());
+                let name = entry.as_deref().unwrap_or("clear");
+                if i < DIGITS {
+                    assert_eq!(label, format!("{} {name}", i + 1));
+                    assert_eq!(r.key(row, i + 1, &Tool::Select), Some(tool));
+                } else {
+                    assert_eq!(label, name, "no digit reaches it");
+                    assert_eq!(r.key(row, i + 1, &Tool::Select), None);
+                }
+            }
+        }
+        assert_eq!(entry_label(0, Some("printer")), "1 printer");
+        assert_eq!(entry_label(8, Some("aqueduct")), "9 aqueduct");
+        assert_eq!(entry_label(9, None), "clear");
+    }
+
+    #[test]
+    fn a_pipe_mark_is_offered_only_where_it_would_change_the_tile() {
+        // Lay: only where the team's pipe does not lie.
+        assert!(pipe_changes(true, false, false));
+        assert!(!pipe_changes(true, true, false));
+        assert!(
+            pipe_changes(true, false, true),
+            "over its own plan to clear"
+        );
+        // Clear: where a pipe lies, or where a plan stands to withdraw.
+        assert!(pipe_changes(false, true, false));
+        assert!(pipe_changes(false, false, true));
+        assert!(!pipe_changes(false, false, false));
+        // Each kind goes by its own mark and its own plan: a wire under
+        // the tile says nothing of a pipe, nor a wire plan of a pipe plan.
+        let wire_plan = Plans {
+            wire: Some(Plan::Set("wire".into())),
+            ..Plans::default()
+        };
+        let pipe_plan = Plans {
+            pipe: Some(Plan::Clear),
+            ..Plans::default()
+        };
+        let on = |wired, piped, held| Laid { wired, piped, held };
+        assert!(!idle(PlanKind::Pipe, true, on(true, false, None)));
+        assert!(idle(PlanKind::Pipe, true, on(false, true, None)));
+        assert!(idle(PlanKind::Wire, true, on(true, false, None)));
+        assert!(!idle(PlanKind::Wire, true, on(false, true, None)));
+        assert!(idle(
+            PlanKind::Pipe,
+            false,
+            on(true, false, Some(&wire_plan))
+        ));
+        assert!(!idle(
+            PlanKind::Pipe,
+            false,
+            on(false, false, Some(&pipe_plan))
+        ));
+        assert!(idle(
+            PlanKind::Wire,
+            false,
+            on(false, false, Some(&pipe_plan))
+        ));
+        // No other kind is ever held back here.
+        for kind in [PlanKind::Building, PlanKind::Paint, PlanKind::Overlay] {
+            assert!(!idle(kind, true, on(true, true, None)));
+            assert!(!idle(kind, false, on(false, false, None)));
+        }
+        // The command is the wire's: a mark of the value, a mark to
+        // clear, and an unmark where the team holds a pipe plan.
+        let at = TilePos::new(3, 4);
+        let lay = Tool::Mark(PlanKind::Pipe, Some("pipe".into()));
+        let clear = Tool::Mark(PlanKind::Pipe, None);
+        assert_eq!(
+            command(&lay, at, None),
+            Some(CommandKind::Mark {
+                at,
+                plan: PlanKind::Pipe,
+                value: Some("pipe".into())
+            })
+        );
+        assert_eq!(
+            command(&clear, at, Some(&wire_plan)),
+            Some(CommandKind::Mark {
+                at,
+                plan: PlanKind::Pipe,
+                value: None
+            }),
+            "a wire plan is no pipe plan to withdraw"
+        );
+        assert_eq!(
+            command(&clear, at, Some(&pipe_plan)),
+            Some(CommandKind::Unmark {
+                at,
+                plan: PlanKind::Pipe
+            })
+        );
+        // Its ghost is the plan it would leave, and its plan reads
+        // `pipe`, after the wire's.
+        assert_eq!(ghost_of(&lay).unwrap().pipe, Some(Plan::Set("pipe".into())));
+        assert_eq!(ghost_of(&clear).unwrap().pipe, Some(Plan::Clear));
+        let both = Plans {
+            wire: Some(Plan::Set("wire".into())),
+            pipe: Some(Plan::Set("pipe".into())),
+            ..Plans::default()
+        };
+        assert_eq!(describe(&both), "wire · pipe");
+        assert_eq!(describe(&pipe_plan), "pipe clear");
     }
 
     #[test]

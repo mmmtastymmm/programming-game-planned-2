@@ -13,10 +13,12 @@ use crate::driver::Driver;
 use crate::motion::{self, Pose};
 use crate::outlines::{TeamColors, TeamMats};
 use crate::palette::{
-    BOT_HALF, Frame, Interface, LENS_BARREL_Z, LENS_GLASS_Z, LENS_Y, LEVEL_RISE, MARK_HALF,
-    Palette, ROCK_HEIGHT, SLAB_HALF, WATER_SINK, block_y_off, body_half, tint,
+    AQUEDUCT_DECK, AQUEDUCT_LEGS, BOT_HALF, Frame, Interface, LENS_BARREL_Z, LENS_GLASS_Z, LENS_Y,
+    LEVEL_RISE, MARK_HALF, Palette, ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM, SPOUT_POST, TANK_HALF,
+    TANK_RIM, WATER_SINK, block_y_off, body_half, tint,
 };
 use crate::power::{self, WireLook};
+use crate::water::{self, PipeLook};
 use bevy::prelude::*;
 use sim::map::Terrain;
 use sim::snapshot::{MachineSnapshot, Snapshot};
@@ -55,6 +57,8 @@ pub struct TileLook {
     pub plans: Option<Plans>,
     /// Every team's wire the player's team knows of here (Q62).
     pub wires: Vec<WireLook>,
+    /// Every team's pipe the player's team knows of here (Q67).
+    pub pipes: Vec<PipeLook>,
 }
 
 pub struct TileView {
@@ -97,6 +101,24 @@ pub struct PowerMark;
 #[derive(Component)]
 pub struct FloodMark;
 
+/// The struck-through drop over a dry building (`docs/07`; Q67), on the
+/// power mark's other side.
+#[derive(Component)]
+pub struct DryMark;
+
+/// The sleeve a tank's fill is drawn as (Q67), which rises with its
+/// water.
+#[derive(Component)]
+pub struct TankFill;
+
+/// A spout's arm (Q67): out over the tile it pours onto while it pours,
+/// and away while it is shut. And the water that falls from its end.
+#[derive(Component)]
+pub struct SpoutArm;
+
+#[derive(Component)]
+pub struct SpoutStream;
+
 /// A machine's charge bar, under its health bar, and what fills it; a
 /// charger's gauge fills the same way.
 #[derive(Component)]
@@ -118,10 +140,15 @@ pub struct MachineView {
     pub mark: Entity,
     pub power_mark: Entity,
     pub flood_mark: Entity,
+    pub dry_mark: Entity,
     pub charge_root: Entity,
     pub charge_fill: Entity,
     /// A charger's gauge, which fills with its charge.
     pub gauge: Option<Entity>,
+    /// A tank's fill, which rises with its water (Q67).
+    pub tank_fill: Option<Entity>,
+    /// A spout's arm and the water falling from it (Q67).
+    pub spout: Option<(Entity, Entity)>,
     pub yaw: f32,
     pub yaw_prev: f32,
     /// The move or the bonk `yaw` was last turned to face, as the tile it
@@ -157,6 +184,9 @@ pub struct Entities {
     /// The lines pylons draw (Q62): which pairs they were last built for,
     /// at which stamp of the map, and their entities.
     pub lines_seen: Vec<(sim::TeamId, TilePos, TilePos)>,
+    /// The lines aqueducts draw (Q67), which are rebuilt with the pylons'
+    /// and kept among their entities.
+    pub joins_seen: Vec<(sim::TeamId, TilePos, TilePos)>,
     pub lines_tick: Option<(u64, u64, u64)>,
     pub lines: Vec<Entity>,
 }
@@ -175,6 +205,11 @@ pub struct Tuning {
     pub battery: HashMap<&'static str, lang::Num>,
     /// How far a pylon joins, in tiles (`docs/08`).
     pub span: i64,
+    /// Each model's tank, in parts of water, for a tank's fill and the
+    /// inspector; none where it has none (`docs/09`). And how far an
+    /// aqueduct joins, in tiles.
+    pub tank: HashMap<&'static str, u32>,
+    pub aqueduct_span: i64,
     /// From how many parts of water a tile is wet, and how many parts
     /// stand a level deep (`docs/09`).
     pub wet: u32,
@@ -193,6 +228,8 @@ impl Tuning {
         let mut max_health = HashMap::new();
         let mut battery = HashMap::new();
         let mut span = 0;
+        let mut tank = HashMap::new();
+        let mut aqueduct_span = 0;
         let mut wet = u32::MAX;
         let mut parts = 1;
         let mut unknown_top = 0.0;
@@ -208,14 +245,20 @@ impl Tuning {
                     if md.battery > lang::Num::ZERO {
                         battery.insert(m.name(), md.battery);
                     }
+                    if md.tank > 0 {
+                        tank.insert(m.name(), md.tank);
+                    }
                 }
             }
             span = d.model("pylon").span;
+            aqueduct_span = d.model("aqueduct").span;
         }
         Tuning {
             max_health,
             battery,
             span,
+            tank,
+            aqueduct_span,
             wet,
             parts,
             unknown_top,
@@ -232,6 +275,11 @@ impl Tuning {
     /// A model's battery, or `None` if it has none.
     pub fn battery_of(&self, model: Model) -> Option<lang::Num> {
         self.battery.get(model.name()).copied()
+    }
+
+    /// The most a model's tank holds, in parts, or `None` if it has none.
+    pub fn tank_of(&self, model: Model) -> Option<u32> {
+        self.tank.get(model.name()).copied()
     }
 
     pub fn fraction(&self, m: &MachineSnapshot) -> f32 {
@@ -254,18 +302,14 @@ fn body_lift(model: Model) -> f32 {
     match model {
         Model::Bot => BOT_HALF,
         Model::Printer => 0.25,
-        // A tank is a depot until T49 draws it.
-        Model::Depot | Model::Tank => 0.15,
+        Model::Depot => 0.15,
         // Each stands on its tile's slab, none of it sunk in it, so a
-        // panel's low foot and a plan's small ghost still show. A pump
-        // and a spout are chargers, and an aqueduct a pylon, until T49
-        // draws them.
-        Model::Solar
-        | Model::Charger
-        | Model::Pylon
-        | Model::Pump
-        | Model::Spout
-        | Model::Aqueduct => SLAB_HALF + body_half(model).y,
+        // panel's low foot and a plan's small ghost still show.
+        Model::Solar | Model::Charger | Model::Pylon | Model::Pump | Model::Tank | Model::Spout => {
+            SLAB_HALF + body_half(model).y
+        }
+        // Its body is its trough, up on its legs (Q67).
+        Model::Aqueduct => SLAB_HALF + AQUEDUCT_LEGS + AQUEDUCT_DECK.y,
         Model::Site => 0.35,
     }
 }
@@ -275,11 +319,16 @@ fn bar_height(model: Model) -> f32 {
     match model {
         Model::Bot => 0.85,
         Model::Printer => 0.75,
-        // Q67's four ride where their stand-ins do until T49 draws them.
-        Model::Depot | Model::Tank => 0.6,
+        Model::Depot => 0.6,
         Model::Solar => 0.7,
-        Model::Charger | Model::Pump | Model::Spout => 0.65,
-        Model::Pylon | Model::Aqueduct => 0.8,
+        Model::Charger => 0.65,
+        Model::Pylon => 0.8,
+        // Q67: over the pump's handle, the tank's lid, the spout's lamp
+        // and the aqueduct's trough.
+        Model::Pump => 0.85,
+        Model::Tank => 0.75,
+        Model::Spout => 0.65,
+        Model::Aqueduct => 0.5,
         Model::Site => 0.85,
     }
 }
@@ -293,6 +342,17 @@ const WIRE_LANES: [f32; 4] = [-0.08, 0.08, -0.24, 0.24];
 
 fn wire_lane(team: u32) -> f32 {
     WIRE_LANES[team as usize % WIRE_LANES.len()]
+}
+
+/// A pipe's height over its tile's face (Q67): just clear of a wire, which
+/// it crosses wherever the two turn on one tile, and under a plan. And
+/// each team's lane, which are the gaps between the wires' lanes, so that
+/// a wire and a pipe on one tile lie side by side and both read.
+const PIPE_LIFT: f32 = WIRE_LIFT + 0.011;
+const PIPE_LANES: [f32; 4] = [0.0, 0.16, -0.16, 0.32];
+
+fn pipe_lane(team: u32) -> f32 {
+    PIPE_LANES[team as usize % PIPE_LANES.len()]
 }
 
 /// How far a pylon's lamp sits above its mast's centre: just over its
@@ -309,7 +369,25 @@ fn tie_height(model: Model) -> f32 {
     match model {
         Model::Pylon => body_lift(model) + PYLON_LAMP,
         Model::Solar => body_lift(model) + PANEL_RISE,
+        // The lamp over its trough, clear of the water's own lines.
+        Model::Aqueduct => body_lift(model) + AQUEDUCT_LAMP,
         _ => body_lift(model) + body_half(model).y,
+    }
+}
+
+/// How far an aqueduct's lamp sits above its trough's centre, and the
+/// water in its trough.
+const AQUEDUCT_LAMP: f32 = 0.16;
+const AQUEDUCT_WATER: f32 = AQUEDUCT_DECK.y + 0.015;
+
+/// Where an aqueduct's line meets a machine, above its tile's top (Q67):
+/// the water in an aqueduct's trough, and a little under where a pylon's
+/// line meets any other building, so that a pylon and an aqueduct that
+/// both join one building draw two lines and not one over the other.
+fn water_tie_height(model: Model) -> f32 {
+    match model {
+        Model::Aqueduct => body_lift(model) + AQUEDUCT_WATER,
+        _ => tie_height(model) - 0.1,
     }
 }
 
@@ -407,6 +485,7 @@ fn look_of(
     plans: Option<Plans>,
     player: sim::TeamId,
     live: &HashMap<TilePos, bool>,
+    piped: &HashMap<TilePos, bool>,
     wet_from: u32,
     parts: u32,
 ) -> TileLook {
@@ -487,6 +566,7 @@ fn look_of(
         overlay: mem.overlay.clone(),
         plans,
         wires: power::wires_on(p, mem, memory, player, live),
+        pipes: water::pipes_on(p, mem, memory, player, piped),
     }
 }
 
@@ -553,6 +633,8 @@ pub fn sync_tiles(
     let plans: HashMap<TilePos, &Plans> = team.plans.iter().map(|(p, x)| (*p, x)).collect();
     // The player's own wire tiles, and whether each is part of a grid.
     let live: HashMap<TilePos, bool> = team.wires.iter().copied().collect();
+    // And its own pipe tiles, and whether each is part of a network.
+    let piped: HashMap<TilePos, bool> = team.pipes.iter().copied().collect();
     let mut wire_mats: WireMats = HashMap::new();
     let own_wire = team_mats(
         &mut colors,
@@ -571,6 +653,7 @@ pub fn sync_tiles(
             plans.get(p).map(|x| (*x).clone()),
             player,
             &live,
+            &piped,
             tuning.wet,
             tuning.parts,
         );
@@ -722,15 +805,17 @@ fn spawn_plans(
             Model::Site => (palette.site_cube.clone(), palette.site_mat.clone()),
             Model::Printer => (palette.printer_box.clone(), palette.printer_mat.clone()),
             Model::Solar => (palette.panel_plate.clone(), palette.panel_mat.clone()),
-            // Q67's four ghost as their stand-ins until T49 draws them:
-            // a tank falls to the crate below.
-            Model::Charger | Model::Pump | Model::Spout => {
-                (palette.charger_block.clone(), palette.neutral_mat.clone())
-            }
-            Model::Pylon | Model::Aqueduct => {
-                (palette.pylon_mast.clone(), palette.neutral_mat.clone())
-            }
-            _ => (palette.crate_box.clone(), palette.crate_mat.clone()),
+            Model::Charger => (palette.charger_block.clone(), palette.neutral_mat.clone()),
+            Model::Pylon => (palette.pylon_mast.clone(), palette.neutral_mat.clone()),
+            // Q67's four, each as its own body: the pump's drum, the
+            // tank's, the spout's post and the aqueduct's arch.
+            Model::Pump => (palette.pump_drum.clone(), palette.neutral_mat.clone()),
+            // In the neutral body, and not the drum's own dark one, which
+            // see-through reads as a shadow on the tile.
+            Model::Tank => (palette.tank_drum.clone(), palette.neutral_mat.clone()),
+            Model::Spout => (palette.spout_post.clone(), palette.neutral_mat.clone()),
+            Model::Aqueduct => (palette.aqueduct_arch.clone(), palette.neutral_mat.clone()),
+            Model::Depot | Model::Bot => (palette.crate_box.clone(), palette.crate_mat.clone()),
         };
         let (mat, scale) = match plan {
             Plan::Set(_) => (palette.ghost(materials, &live), PLAN_SCALE),
@@ -806,6 +891,29 @@ fn spawn_plans(
             Transform::from_translation(frame.tile_xyz(p, surface + WIRE_LIFT + 0.02)),
         );
     }
+    if let Some(plan) = &plans.pipe {
+        // A pipe plan (Q67), as a wire's: a see-through line in water's
+        // color for a pipe to lay, and the same line hatched for one to
+        // take up. It lies across a wire plan's line and a little over
+        // it, so that a tile planned for both shows both; and each is a
+        // mesh of its own, since it lies over paint and may lie over a
+        // wire plan (`crates/render/CLAUDE.md`).
+        let (mesh, mat) = match plan {
+            Plan::Set(_) => {
+                let live = palette.pipe_mat.clone();
+                (
+                    palette.pipe_plan_bar.clone(),
+                    palette.ghost(materials, &live),
+                )
+            }
+            Plan::Clear => (palette.pipe_hatch_bar.clone(), palette.hatch_mat.clone()),
+        };
+        spawn(
+            mesh,
+            mat,
+            Transform::from_translation(frame.tile_xyz(p, surface + WIRE_LIFT + 0.034)),
+        );
+    }
     out
 }
 
@@ -848,21 +956,25 @@ pub fn plannable_preview(
         .map(|t| t.plans.iter().map(|(p, x)| (*p, x)).collect())
         .unwrap_or_default();
     let wanted = crate::marks::slot(&ghost, *plan);
-    let wired = driver.wired();
+    let (wired, piped) = (driver.wired(), driver.piped());
     tiles.retain(|p| {
         // A tile already carrying exactly this plan shows it: a second,
         // identical ghost on top would fight it and blink.
         let already = held
             .get(p)
             .is_some_and(|h| crate::marks::slot(h, *plan) == wanted);
-        // A wire plan only where it would change the tile (Q62).
-        let idle_wire = *plan == sim::PlanKind::Wire
-            && !crate::marks::wire_changes(
-                matches!(wanted, Some(Plan::Set(_))),
-                wired.contains(p),
-                held.get(p).is_some_and(|h| h.wire.is_some()),
-            );
-        !already && !idle_wire && driver.may_plan(*p, *plan).is_ok()
+        // A wire plan, and a pipe plan, only where it would change the
+        // tile (Q62, Q67).
+        let idle = crate::marks::idle(
+            *plan,
+            matches!(wanted, Some(Plan::Set(_))),
+            crate::marks::Laid {
+                wired: wired.contains(p),
+                piped: piped.contains(p),
+                held: held.get(p).copied(),
+            },
+        );
+        !already && !idle && driver.may_plan(*p, *plan).is_ok()
     });
     tiles.into_iter().map(|p| (p, ghost.clone())).collect()
 }
@@ -1157,6 +1269,55 @@ fn spawn_tile(
             );
         }
     }
+    // Pipes (Q67): as wires are, in water's color whichever team's they
+    // are, wider, and each in a lane between the wires', so that a wire
+    // and a pipe on one tile lie side by side. A square joint at the
+    // centre, so a lone pipe still shows, and a line toward each
+    // neighbour that carries the same team's pipe or one of its buildings.
+    for w in &look.pipes {
+        let live = if w.dim {
+            palette.pipe_off_mat.clone()
+        } else {
+            palette.pipe_mat.clone()
+        };
+        let material = mat(palette, live);
+        let lane = pipe_lane(w.team);
+        let centre = frame.tile_xyz(p, surface + PIPE_LIFT) + Vec3::new(lane, 0.0, lane);
+        let mut piece = |mesh: Handle<Mesh>, t: Transform| {
+            out.push(
+                commands
+                    .spawn((
+                        DespawnOnEnter(Screen::Start),
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material.clone()),
+                        t,
+                    ))
+                    .id(),
+            );
+        };
+        piece(
+            palette.pipe_node.clone(),
+            Transform::from_translation(centre),
+        );
+        for (bit, (dx, dz)) in [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]
+            .into_iter()
+            .enumerate()
+        {
+            if w.mask & (1 << bit) == 0 {
+                continue;
+            }
+            let turn = if dx != 0.0 {
+                Quat::from_rotation_y(FRAC_PI_2)
+            } else {
+                Quat::IDENTITY
+            };
+            piece(
+                palette.pipe_line.clone(),
+                Transform::from_translation(centre + Vec3::new(dx * 0.25, 0.0, dz * 0.25))
+                    .with_rotation(turn),
+            );
+        }
+    }
     if let Some(plans) = &look.plans {
         out.extend(spawn_plans(
             commands, frame, palette, materials, p, top, surface, plans, own_wire,
@@ -1305,21 +1466,21 @@ fn body_mat(
             palette.printer_lights.clone(),
             0.5,
         ),
-        // A tank wears the depot's art until T49 draws it.
-        Model::Depot | Model::Tank => (
+        Model::Depot => (
             "depot".to_string(),
             palette.crate_texture.clone(),
             palette.crate_lights.clone(),
             0.9,
         ),
-        // A neutral body; its team is its lamp (Q62). A pump, a spout and
-        // an aqueduct too, until T49 draws them.
+        // A neutral body; its team is its lamp (Q62, Q67).
         Model::Solar
         | Model::Charger
         | Model::Pylon
         | Model::Pump
         | Model::Spout
         | Model::Aqueduct => return palette.neutral_mat.clone(),
+        // A tank's drum is dark, so that its fill shows against it.
+        Model::Tank => return palette.tank_mat.clone(),
         Model::Site => return palette.site_mat.clone(),
     };
     let team = m.record.team;
@@ -1580,13 +1741,18 @@ fn spawn_machine(
     let mesh = match model {
         Model::Bot => palette.bot_cube.clone(),
         Model::Printer => palette.printer_box.clone(),
-        // Q67's four each take the nearest body until T49 draws them.
-        Model::Depot | Model::Tank => palette.crate_box.clone(),
+        Model::Depot => palette.crate_box.clone(),
         // Q62: a panel's foot under its plate, a charger's block, a
         // pylon's mast.
         Model::Solar => palette.panel_foot.clone(),
-        Model::Charger | Model::Pump | Model::Spout => palette.charger_block.clone(),
-        Model::Pylon | Model::Aqueduct => palette.pylon_mast.clone(),
+        Model::Charger => palette.charger_block.clone(),
+        Model::Pylon => palette.pylon_mast.clone(),
+        // Q67: a pump's low drum, a tank's tall one, a spout's post and
+        // an aqueduct's arch.
+        Model::Pump => palette.pump_drum.clone(),
+        Model::Tank => palette.tank_drum.clone(),
+        Model::Spout => palette.spout_post.clone(),
+        Model::Aqueduct => palette.aqueduct_arch.clone(),
         Model::Site => palette.site_cube.clone(),
     };
     let live_mat = body_mat(palette, interface, colors, materials, player, m);
@@ -1611,6 +1777,9 @@ fn spawn_machine(
     let mut mark = Entity::PLACEHOLDER;
     let mut power_mark = Entity::PLACEHOLDER;
     let mut flood_mark = Entity::PLACEHOLDER;
+    let mut dry_mark = Entity::PLACEHOLDER;
+    let mut tank_fill = None;
+    let mut spout = None;
     let mut charge_root = Entity::PLACEHOLDER;
     let mut charge_fill = Entity::PLACEHOLDER;
     let mut gauge = None;
@@ -1688,17 +1857,127 @@ fn spawn_machine(
                     );
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, 0.25, 0.0));
                 }
-                // An aqueduct is a pylon until T49 draws it.
-                Model::Pylon | Model::Aqueduct => {
+                Model::Pylon => {
                     // A lamp at its head, where its lines run.
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, PYLON_LAMP, 0.0));
                 }
-                // A pump and a spout are a charger's block with its lamp
-                // and no gauge, having no battery, until T49 draws them.
-                Model::Pump | Model::Spout => {
-                    spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, 0.25, 0.0));
+                Model::Pump => {
+                    // A low drum with a riser of water standing on it,
+                    // a handle across the riser's head and a lamp on
+                    // the handle (Q67).
+                    let top = body_half(model).y;
+                    parent.spawn((
+                        Mesh3d(palette.pump_riser.clone()),
+                        MeshMaterial3d(palette.pipe_mat.clone()),
+                        Transform::from_xyz(0.0, top + 0.11, 0.0),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.lens_barrel_mat.clone()),
+                        Transform::from_xyz(0.0, top + 0.24, 0.0)
+                            .with_scale(Vec3::new(0.46, 0.04, 0.07)),
+                    ));
+                    spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, top + 0.31, 0.0));
                 }
-                Model::Depot | Model::Tank | Model::Site => {}
+                Model::Tank => {
+                    // A tall dark drum between a lid and a foot, with a
+                    // sleeve of water round it that rises with what it
+                    // holds, so its fill reads from any side (Q67); and
+                    // a lamp on its lid.
+                    // The lid stands proud of the drum's head, which it
+                    // would otherwise lie in the plane of and fight.
+                    for at in [TANK_HALF, TANK_RIM / 2.0 - TANK_HALF] {
+                        parent.spawn((
+                            Mesh3d(palette.tank_rim.clone()),
+                            MeshMaterial3d(palette.neutral_mat.clone()),
+                            Transform::from_xyz(0.0, at, 0.0),
+                        ));
+                    }
+                    tank_fill = Some(
+                        parent
+                            .spawn((
+                                TankFill,
+                                Mesh3d(palette.tank_sleeve.clone()),
+                                MeshMaterial3d(palette.pipe_mat.clone()),
+                                Transform::from_xyz(0.0, TANK_FILL_MID - TANK_FILL_HALF, 0.0)
+                                    .with_scale(Vec3::new(1.0, 0.004, 1.0)),
+                            ))
+                            .id(),
+                    );
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(0.0, TANK_HALF + TANK_RIM / 2.0 + 0.05, 0.0),
+                    );
+                }
+                Model::Spout => {
+                    // A post with a collar of water at its head and a
+                    // lamp on top. Its arm swings out over the tile it
+                    // pours onto, water falling from its end, and is
+                    // away while the spout is shut (Q67).
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.pipe_mat.clone()),
+                        Transform::from_xyz(0.0, SPOUT_ARM, 0.0)
+                            .with_scale(Vec3::new(0.3, 0.1, 0.3)),
+                    ));
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(0.0, SPOUT_POST.y + 0.05, 0.0),
+                    );
+                    let mut stream = Entity::PLACEHOLDER;
+                    let arm = parent
+                        .spawn((
+                            SpoutArm,
+                            Transform::from_xyz(0.0, SPOUT_ARM, 0.0),
+                            Visibility::Hidden,
+                        ))
+                        .with_children(|arm| {
+                            // Out along -Z, which is north until the arm
+                            // is turned, from the collar past the edge.
+                            let reach = SPOUT_REACH - 0.15;
+                            arm.spawn((
+                                Mesh3d(palette.segment.clone()),
+                                MeshMaterial3d(palette.neutral_mat.clone()),
+                                Transform::from_xyz(0.0, 0.0, -0.15 - reach / 2.0)
+                                    .with_scale(Vec3::new(0.1, 0.08, reach)),
+                            ));
+                            stream = arm
+                                .spawn((
+                                    SpoutStream,
+                                    Mesh3d(palette.segment.clone()),
+                                    MeshMaterial3d(palette.pipe_mat.clone()),
+                                    Transform::from_xyz(0.0, -0.1, -SPOUT_REACH + 0.04)
+                                        .with_scale(Vec3::new(0.07, 0.2, 0.07)),
+                                ))
+                                .id();
+                        })
+                        .id();
+                    spout = Some((arm, stream));
+                }
+                Model::Aqueduct => {
+                    // Water along its trough, where its lines run, and
+                    // a lamp over it (Q67).
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.pipe_mat.clone()),
+                        Transform::from_xyz(0.0, AQUEDUCT_WATER, 0.0).with_scale(Vec3::new(
+                            2.0 * AQUEDUCT_DECK.x,
+                            0.03,
+                            0.18,
+                        )),
+                    ));
+                    spawn_lamp(
+                        parent,
+                        palette,
+                        &lamp_mat,
+                        Vec3::new(0.0, AQUEDUCT_LAMP - 0.05, 0.0),
+                    );
+                }
+                Model::Depot | Model::Site => {}
             }
             // A site's team is its outline (Q43): the body's own mesh, a
             // little larger. Every other machine's is its lights (Q45, Q47).
@@ -1738,6 +2017,18 @@ fn spawn_machine(
                     BillboardBar,
                     Mesh3d(palette.flood_quad.clone()),
                     MeshMaterial3d(palette.flood_mat.clone()),
+                    Transform::from_xyz(0.0, bar_height(model) + 0.3, 0.0),
+                    Visibility::Hidden,
+                ))
+                .id();
+            // The dry mark (Q67), on the power mark's other side: all
+            // three face the camera together.
+            dry_mark = parent
+                .spawn((
+                    DryMark,
+                    BillboardBar,
+                    Mesh3d(palette.dry_quad.clone()),
+                    MeshMaterial3d(palette.dry_mat.clone()),
                     Transform::from_xyz(0.0, bar_height(model) + 0.3, 0.0),
                     Visibility::Hidden,
                 ))
@@ -1804,9 +2095,12 @@ fn spawn_machine(
         mark,
         power_mark,
         flood_mark,
+        dry_mark,
         charge_root,
         charge_fill,
         gauge,
+        tank_fill,
+        spout,
         yaw,
         yaw_prev: yaw,
         heading: None,
@@ -1816,6 +2110,16 @@ fn spawn_machine(
 
 /// Half the height a charger's gauge fills to.
 const GAUGE_HALF: f32 = 0.14;
+
+/// The stretch of a tank's drum its fill rises through, between its foot,
+/// which stands inside the drum's end, and its lid, which stands half
+/// over it: half its height, and where its middle is.
+const TANK_FILL_HALF: f32 = TANK_HALF - 0.75 * TANK_RIM;
+const TANK_FILL_MID: f32 = 0.25 * TANK_RIM;
+
+/// How far from its post's centre a spout's arm ends: just over the edge
+/// of the tile it pours onto.
+const SPOUT_REACH: f32 = 0.6;
 
 /// A small lamp in its team's color, on a panel, a charger or a pylon.
 fn spawn_lamp(
@@ -1839,12 +2143,25 @@ pub fn power_marks(
     ents: Res<Entities>,
     mut marks: Query<&mut Visibility, With<PowerMark>>,
     mut floods: Query<&mut Visibility, (With<FloodMark>, Without<PowerMark>)>,
+    mut dries: Query<&mut Visibility, (With<DryMark>, Without<PowerMark>, Without<FloodMark>)>,
 ) {
     let snap = driver.0.drawn();
     for m in &snap.machines {
         let Some(view) = ents.machines.get(&m.record.id) else {
             continue;
         };
+        // The dry mark (Q67), while the snapshot says so: a building the
+        // last network step left dry, and never a site.
+        if let Ok(mut vis) = dries.get_mut(view.dry_mark) {
+            let want = if water::dry(&m.record) && view.shown {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if *vis != want {
+                *vis = want;
+            }
+        }
         // The flooded mark (Q65), while the snapshot says so: a bot, a
         // building or a site.
         if let Ok(mut vis) = floods.get_mut(view.flood_mark) {
@@ -1918,6 +2235,78 @@ pub fn charge_bars(
     }
 }
 
+/// A tank shows how full it is and a spout which way it pours (`docs/07`;
+/// Q67), whether looked at or not: the tank's sleeve of water rises from
+/// its foot with its `water` against its model's `tank`, and the spout's
+/// arm swings out over the tile it is `pouring` onto, water falling from
+/// its end to that tile's ground, and is away while the spout is shut.
+pub fn water_looks(
+    driver: NonSend<DriverResource>,
+    tuning: Res<Tuning>,
+    ents: Res<Entities>,
+    mut fills: Query<&mut Transform, With<TankFill>>,
+    mut arms: Query<(&mut Transform, &mut Visibility), (With<SpoutArm>, Without<TankFill>)>,
+    mut streams: Query<&mut Transform, (With<SpoutStream>, Without<SpoutArm>, Without<TankFill>)>,
+) {
+    let snap = driver.0.drawn();
+    for m in &snap.machines {
+        let Some(view) = ents.machines.get(&m.record.id) else {
+            continue;
+        };
+        if let Some(fill) = view.tank_fill
+            && let Ok(mut t) = fills.get_mut(fill)
+        {
+            let full = water::fill(m.record.water, tuning.tank_of(m.record.model).unwrap_or(0));
+            // Rising from the foot: the sleeve's height, and its centre.
+            let (height, centre) = (
+                (2.0 * TANK_FILL_HALF * full).max(0.004),
+                TANK_FILL_MID - TANK_FILL_HALF + TANK_FILL_HALF * full,
+            );
+            if t.scale.y != height {
+                t.scale.y = height;
+                t.translation.y = centre;
+            }
+        }
+        let Some((arm, stream)) = view.spout else {
+            continue;
+        };
+        let Ok((mut t, mut vis)) = arms.get_mut(arm) else {
+            continue;
+        };
+        let pouring = m.record.pouring.flatten();
+        let want = if pouring.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+        let Some(dir) = pouring else { continue };
+        // The arm is built toward north, which is -Z; east is +X.
+        let turn = Quat::from_rotation_y(match dir {
+            sim::map::Dir::N => 0.0,
+            sim::map::Dir::E => -FRAC_PI_2,
+            sim::map::Dir::S => PI,
+            sim::map::Dir::W => FRAC_PI_2,
+        });
+        if t.rotation != turn {
+            t.rotation = turn;
+        }
+        // The water falls from the arm to the ground of the tile it
+        // pours onto, at whatever height that is.
+        let from = ents.top(m.record.pos) + body_lift(Model::Spout) + SPOUT_ARM;
+        let to = ents.top(dir.of(m.record.pos)) + SLAB_HALF;
+        let fall = (from - to).max(0.04);
+        if let Ok(mut s) = streams.get_mut(stream)
+            && s.scale.y != fall
+        {
+            s.scale.y = fall;
+            s.translation.y = -fall / 2.0;
+        }
+    }
+}
+
 /// A pylon's lines (`docs/07`, Pylons; Q62): from the head of each pylon
 /// the map draws to the head of every pylon, and the top of every other
 /// building, of its team within its span that the map also draws, in its
@@ -1949,28 +2338,51 @@ pub fn pylon_lines(
         .map(|m| (m.record.team, m.record.model, m.record.pos))
         .collect();
     let pairs = power::pylon_pairs(&shown, tuning.span);
-    if pairs == ents.lines_seen {
+    // An aqueduct's joins (Q67), drawn as a pylon's lines are, in water's
+    // color and a little thicker, from the water in its trough.
+    let joins = water::aqueduct_pairs(&shown, tuning.aqueduct_span);
+    if pairs == ents.lines_seen && joins == ents.joins_seen {
         return;
     }
     let models: HashMap<TilePos, Model> = shown.iter().map(|(_, m, p)| (*p, *m)).collect();
-    let tie = |p: TilePos| {
+    let tie = |p: TilePos, of_water: bool| {
         let model = models.get(&p).copied().unwrap_or(Model::Pylon);
-        frame.tile_xyz(p, ents.top(p) + tie_height(model))
+        let height = if of_water {
+            water_tie_height(model)
+        } else {
+            tie_height(model)
+        };
+        frame.tile_xyz(p, ents.top(p) + height)
     };
-    let ends: Vec<(Vec3, Vec3)> = pairs.iter().map(|(_, a, b)| (tie(*a), tie(*b))).collect();
+    // Each line's ends, its material's team or none for water's, and its
+    // thickness.
+    let lines: Vec<(Vec3, Vec3, Option<sim::TeamId>, f32)> = pairs
+        .iter()
+        .map(|(team, a, b)| (tie(*a, false), tie(*b, false), Some(*team), 0.03))
+        .chain(
+            joins
+                .iter()
+                .map(|(_, a, b)| (tie(*a, true), tie(*b, true), None, 0.045)),
+        )
+        .collect();
     for e in std::mem::take(&mut ents.lines) {
         commands.entity(e).despawn();
     }
-    for ((team, _, _), (from, to)) in pairs.iter().zip(ends) {
-        let mat = team_mats(
-            &mut colors,
-            &interface,
-            player,
-            *team,
-            &palette,
-            &mut materials,
-        )
-        .wire;
+    for (from, to, team, thick) in lines {
+        let mat = match team {
+            Some(team) => {
+                team_mats(
+                    &mut colors,
+                    &interface,
+                    player,
+                    team,
+                    &palette,
+                    &mut materials,
+                )
+                .wire
+            }
+            None => palette.pipe_mat.clone(),
+        };
         let along = to - from;
         let length = along.length();
         if length <= f32::EPSILON {
@@ -1984,12 +2396,13 @@ pub fn pylon_lines(
                 MeshMaterial3d(mat),
                 Transform::from_translation((from + to) / 2.0)
                     .with_rotation(Quat::from_rotation_arc(Vec3::X, along / length))
-                    .with_scale(Vec3::new(length, 0.03, 0.03)),
+                    .with_scale(Vec3::new(length, thick, thick)),
             ))
             .id();
         ents.lines.push(e);
     }
     ents.lines_seen = pairs;
+    ents.joins_seen = joins;
 }
 
 /// The fault mark shows for `fault_mark_ticks` after the record's tick
@@ -2414,9 +2827,83 @@ mod tests {
             None,
             sim::TeamId(0),
             &HashMap::new(),
+            &HashMap::new(),
             10,
             100,
         )
+    }
+
+    /// A wire and a pipe on one tile both read (Q67): no team's pipe
+    /// lies in any team's wire's lane or over its line, and no two teams'
+    /// pipes share a lane.
+    #[test]
+    fn a_pipe_lies_in_a_lane_clear_of_every_wire() {
+        use crate::palette::{PIPE_WIDTH, WIRE_WIDTH};
+        for team in 0..4 {
+            for other in 0..4 {
+                let apart = (pipe_lane(team) - wire_lane(other)).abs();
+                assert!(
+                    apart >= (PIPE_WIDTH + WIRE_WIDTH) / 2.0,
+                    "team {team}'s pipe over team {other}'s wire"
+                );
+                if team != other {
+                    let apart = (pipe_lane(team) - pipe_lane(other)).abs();
+                    assert!(apart >= PIPE_WIDTH, "teams {team} and {other} share a lane");
+                }
+            }
+            // On its tile, clear of the edge, and over a wire where the
+            // two cross.
+            assert!(pipe_lane(team).abs() + PIPE_WIDTH / 2.0 < 0.5);
+        }
+        const { assert!(PIPE_LIFT > WIRE_LIFT) };
+        // The tile's look carries both, each by its own rule.
+        let mut here = ground(4, 0);
+        here.wires.insert(sim::TeamId(0));
+        here.pipes.insert(sim::TeamId(0));
+        let mut east = ground(4, 0);
+        east.pipes.insert(sim::TeamId(0));
+        let both = look(&[((0, 0), here), ((1, 0), east)]);
+        assert_eq!(both.wires.len(), 1);
+        assert_eq!(both.wires[0].mask, 0, "no wire beside it");
+        assert_eq!(both.pipes.len(), 1);
+        assert_eq!(both.pipes[0].mask, 0b0010, "the pipe to the east");
+        assert!(look(&[((0, 0), ground(4, 0))]).pipes.is_empty());
+    }
+
+    /// A pylon's line and an aqueduct's to one building meet it at two
+    /// heights, so that neither is drawn over the other (Q67); and each
+    /// of the four bodies stands on its tile, none of it sunk in it.
+    #[test]
+    fn an_aqueducts_line_meets_a_building_under_a_pylons() {
+        for model in Model::ALL {
+            if matches!(model, Model::Bot | Model::Site) {
+                continue;
+            }
+            let (power, water) = (tie_height(model), water_tie_height(model));
+            assert!(
+                power - water >= 0.05,
+                "{}: {power} and {water}",
+                model.name()
+            );
+            assert!(water > SLAB_HALF, "{}: under the ground", model.name());
+        }
+        for (model, foot) in [
+            (Model::Pump, body_half(Model::Pump).y),
+            (Model::Tank, TANK_HALF),
+            (Model::Spout, SPOUT_POST.y),
+            (Model::Aqueduct, AQUEDUCT_DECK.y + AQUEDUCT_LEGS),
+        ] {
+            assert!(
+                (body_lift(model) - foot - SLAB_HALF).abs() < 1e-6,
+                "{}",
+                model.name()
+            );
+        }
+        // A tank's fill stays between its foot and its lid.
+        assert!((TANK_FILL_MID - TANK_FILL_HALF + TANK_HALF - TANK_RIM).abs() < 1e-6);
+        assert!((TANK_FILL_MID + TANK_FILL_HALF - (TANK_HALF - TANK_RIM / 2.0)).abs() < 1e-6);
+        // A spout's arm ends over the tile it pours onto.
+        const { assert!(SPOUT_REACH > 0.5 && SPOUT_REACH < 0.65) };
     }
 
     #[test]
