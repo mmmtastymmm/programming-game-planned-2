@@ -92,6 +92,24 @@ def try_unwire(x: int, y: int) -> bool:
         return False
 
 
+def try_pipe(x: int, y: int) -> bool:
+    """Lay the team's pipe under the adjacent tile (x, y); it costs ore."""
+    try:
+        pipe(x, y)
+        return True
+    except ValueError:
+        return False
+
+
+def try_unpipe(x: int, y: int) -> bool:
+    """Remove the team's pipe from the adjacent tile (x, y)."""
+    try:
+        unpipe(x, y)
+        return True
+    except ValueError:
+        return False
+
+
 def try_drop(kind: str) -> bool:
     """Drop kind into an adjacent building or site with room for it."""
     try:
