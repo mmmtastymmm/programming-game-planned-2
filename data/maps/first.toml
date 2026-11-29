@@ -1,8 +1,26 @@
-# The first map: two teams, mirrored across the centre. Terrain is one
-# character per tile, one row per line; the first row is the north edge and
-# y runs north, with (0, 0) at the centre (docs/03), so this 24 by 16 map
-# runs from (-12, -8) at the south-west to (11, 7) at the north-east:
-#   .  ground    o  ground with a deposit    #  rock    ~  water
+# The first map: two teams, mirrored through the centre, so that whatever
+# one has the other has the same of, turned half round. Each starts on a
+# level plateau at height 4 with a deposit beside it. East of the north-west
+# start (west of the south-east one) a hill rises by steps to 7: its top
+# sees three tiles further than the plain, and its far sides are cliffs a
+# bot falls from. A shallow wash, a level down, runs between the two rock
+# outcrops across the middle, past a second deposit for each team, and a
+# low swell stands by each lake.
+# Each team's lake is a hollow two levels deep in its far corner, full to
+# its rim, and a spring in it keeps it there: the spring's head is the
+# height of the ground around, so nothing it feeds runs over. One tile of
+# bank beside the lake holds it back from a dry gully a level deep, which
+# runs along the map's edge to a basin beside the team's start: dig that
+# tile down a level and the lake comes to the base.
+#
+# Terrain is one character per tile, one row per line; the first row is
+# the north edge and y runs north, with (0, 0) at the centre (docs/03), so
+# this 24 by 16 map runs from (-12, -8) at the south-west to (11, 7) at
+# the north-east:
+#   .  ground    o  ground with a deposit    #  rock
+#   ~  ground under water, full to its rim (docs/09)
+# Heights are one digit per tile, shaped the same. The tile (x, y) mirrors
+# to (-1 - x, -1 - y).
 # Every deposit takes [deposit_default] unless [[deposit]] overrides it.
 # This file is part of a replay's inputs and is hashed into its identity.
 
@@ -27,9 +45,44 @@ terrain = """
 ........................
 ..~~......##............
 ..~~......##.........o..
-.....................o..
+..........##.........o..
 ........................
 """
+
+heights = """
+444444444444444444444444
+444444444444444455544444
+444444444444444455542243
+444444456774444444442243
+444444456774344444444443
+334444445664344444444443
+334444444554344444444443
+344444444443344444444443
+344444444443344444444443
+344444444443455444444433
+344444444443466544444433
+344444444443477654444444
+342244444444477654444444
+342245554444444444444444
+444445554444444444444444
+444444444444444444444444
+"""
+
+# parts of water under the map as the match begins, in levels (docs/09):
+# enough to fill both gullies and their basins
+ground_water = 40
+
+# One spring in each lake, in its outer corner. Its head is the lake's
+# rim, so it runs only when the lake is below it.
+[[spring]]
+at = [-10, -6]
+rate = "0.1"
+head = 4
+
+[[spring]]
+at = [9, 5]
+rate = "0.1"
+head = 4
 
 [deposit_default]
 cap = 500

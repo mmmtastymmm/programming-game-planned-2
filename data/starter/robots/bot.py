@@ -18,24 +18,34 @@
 # recharge. If it runs low anyway, the hook in interrupts/on_low_power.py
 # takes it there, and the bot then goes on with what it was doing.
 #
+# The ground has a height. A bot steps up or down one level at a time and
+# wades water a level deep; lib/nav.py never walks it off a drop, and finds
+# its way round cliffs and deep water. A bot the water has risen on is
+# flooded: it cannot move and it is losing health, so before anything else
+# it digs the ground beside it to drain its tile, or dams the stream with
+# earth it carries (escape_step, in lib/nav.py).
+#
 # Place plans with the mark tools in the game (B, P, O, C, G) and the bots act
 # on them. The jobs are in lib/jobs.py, built from the rest of lib/:
 #
 #   geo    positions, directions, distances
 #   sense  what the team knows: tiles, machines, ore
 #   act    actions that return True or False instead of raising
-#   nav    go_to and approach, which find a way round rock and water
+#   nav    go_to and approach, which find a way round rock, cliffs and water
 #   share  splitting a list of jobs between bots
 #   jobs   build, wire, pipe, ground, paint, patrol and recharge, one step at
 #          a time
 
 from jobs import low, recharge_step, build_step, wire_step, ground_step, mark_step
 from jobs import pipe_step, patrol_step
+from nav import escape_step
 
 # Each bot sets off in a different direction, so they spread out.
 leg = me().id % 4
 steps = 0
 while True:
+    if escape_step():
+        continue
     if low() and recharge_step(True):
         continue
     if build_step():
