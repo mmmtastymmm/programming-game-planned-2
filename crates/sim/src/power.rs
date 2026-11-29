@@ -4,7 +4,7 @@
 
 use crate::command::TeamId;
 use crate::map::TilePos;
-use crate::world::{EntityId, GridFigures, Model, World};
+use crate::world::{EntityId, GridFigures, Model, WASTE, World};
 use lang::{Interrupt, Num};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,6 +151,31 @@ impl World {
         }
     }
 
+    /// What a building generates this tick (`docs/08`, The power step,
+    /// Its own first): its model's `generation` — but a model with a
+    /// `burn_rate`, the incinerator, generates only in a tick in which
+    /// its store holds that much waste, which it burns here (Q69;
+    /// `docs/10`). A flooded one burns nothing, and nothing burns where
+    /// no charge moves, as a match is built.
+    fn generate(&mut self, id: EntityId, moving: bool) -> Num {
+        let data = self.data.clone();
+        let m = self.machines.get_mut(&id).expect("on the grid");
+        let md = data.model(m.model.name());
+        if md.burn_rate <= Num::ZERO {
+            return md.generation;
+        }
+        if !moving || m.flooded {
+            return Num::ZERO;
+        }
+        match m.store.get_mut(WASTE) {
+            Some(held) if *held >= md.burn_rate => {
+                *held = sub(*held, md.burn_rate);
+                md.generation
+            }
+            _ => Num::ZERO,
+        }
+    }
+
     /// The charge every battery on a grid holds.
     fn stored_on(&self, grid: &Grid) -> Num {
         grid.buildings
@@ -191,16 +216,17 @@ impl World {
         let mut flooded: Vec<EntityId> = Vec::new();
         for &id in &grid.buildings {
             let need = self.need_of(id);
+            let generation = self.generate(id, moving);
             let md = self.data.model(self.machines[&id].model.name());
-            figures.generation = add(figures.generation, md.generation);
+            figures.generation = add(figures.generation, generation);
             figures.drain = add(figures.drain, need);
             figures.capacity = add(figures.capacity, md.battery);
             if self.machines[&id].flooded {
                 flooded.push(id);
                 continue;
             }
-            let kept = md.generation.min(need);
-            pool = add(pool, sub(md.generation, kept));
+            let kept = generation.min(need);
+            pool = add(pool, sub(generation, kept));
             rows.push((id, kept, sub(need, kept)));
         }
         let mut changed = false;

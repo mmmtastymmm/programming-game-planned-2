@@ -564,10 +564,20 @@ impl Sim {
                                 *a = a.checked_sub(amount).unwrap_or(Num::ZERO);
                             }
                         }
-                        PickSource::Depot(depot) => {
-                            if let Some(d) = w.machines.get_mut(depot) {
+                        PickSource::Depot(from) | PickSource::Store(from) => {
+                            if let Some(d) = w.machines.get_mut(from) {
                                 let s = d.store.entry(kind.clone()).or_insert(Num::ZERO);
                                 *s = s.checked_sub(amount).unwrap_or(Num::ZERO);
+                            }
+                        }
+                        // Waste taken up off a tile (`docs/10`).
+                        PickSource::Tile(p) => {
+                            if let Some(t) = w.tile_mut(*p) {
+                                t.waste = t
+                                    .waste
+                                    .checked_sub(amount)
+                                    .unwrap_or(Num::ZERO)
+                                    .max(Num::ZERO);
                             }
                         }
                     }
@@ -846,6 +856,18 @@ impl Sim {
                     w.settle_ground_plan(team, at);
                 }
             }
+            // The whole load lands, if the tile still takes it
+            // (`docs/10`, Hauling it); if a building or a site has come
+            // to stand there since, the bot keeps its load.
+            Effect::Dump { kind, at } => {
+                if w.takes_waste(at)
+                    && let Some(m) = w.machines.get_mut(&id)
+                    && let Some(load) = m.load.get_mut(&kind)
+                {
+                    let amount = std::mem::replace(load, Num::ZERO);
+                    w.put_waste(at, amount);
+                }
+            }
             Effect::Wait => {}
         }
         Value::None
@@ -912,7 +934,7 @@ impl Sim {
     /// Step 6, the prints: the team's printers begin prints by turns while
     /// its bots and prints in progress fall short of its cap (Q42;
     /// `docs/02`, Printing). A dark printer begins none (`docs/08`), nor
-    /// a dry one (`docs/09`).
+    /// a dry one (`docs/09`), nor a clogged one (`docs/10`).
     /// `roster` is the team's machines as the step found them
     /// ([`World::rosters`]); which of its printers are ready is read now,
     /// after its power step.
@@ -933,8 +955,7 @@ impl Sim {
                 m.team == team
                     && m.model == Model::Printer
                     && m.printing == 0
-                    && m.powered
-                    && m.watered
+                    && !m.is_stopped()
                     && m.health > Num::ZERO
             })
             .map(|m| m.id)
@@ -950,9 +971,9 @@ impl Sim {
         }
     }
 
-    /// Step 4 up to the removals: attacks, this tick's falls and printer
-    /// defence, summed per target; `dying` and `death` raised. It leaves
-    /// in `world.dead` every
+    /// Step 4 up to the removals: attacks, this tick's falls, printer
+    /// defence, flooding and waste underfoot, summed per target; `dying`
+    /// and `death` raised. It leaves in `world.dead` every
     /// machine the step removes, in the order it removes them, and returns
     /// the ones this step's damage killed — the rest died in their own
     /// slices. The caller removes them; a fork stops between this and a
@@ -991,6 +1012,18 @@ impl Sim {
             for m in w.machines.values().filter(|m| m.flooded) {
                 let d = hits.entry(m.id).or_insert(Num::ZERO);
                 *d = d.checked_add(flood).unwrap_or(Num::MAX);
+            }
+        }
+        // Every bot standing on a tile that holds waste loses
+        // `waste.damage`; a building takes nothing from it (`docs/10`,
+        // Waste on the ground).
+        let waste = w.data.world.waste.damage;
+        if waste > Num::ZERO {
+            for m in w.machines.values().filter(|m| m.is_bot()) {
+                if w.tile(m.pos).is_some_and(|t| t.waste > Num::ZERO) {
+                    let d = hits.entry(m.id).or_insert(Num::ZERO);
+                    *d = d.checked_add(waste).unwrap_or(Num::MAX);
+                }
             }
         }
         let mut to_deliver: Vec<(EntityId, Interrupt)> = Vec::new();
