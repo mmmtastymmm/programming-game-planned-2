@@ -150,13 +150,16 @@ the places named:
    held `w` parts and `d` grains as the pass began carries
    `d × g / w` grains, rounded down, and they are applied with the
    gifts. A spring brings up clean water. What a sink takes carries its
-   share by the same sum, and that dirt is gone.
+   share by the same sum, and that dirt is gone. A tile left with no
+   water keeps no dirt: a grain the rounding leaves on it is lost.
 3. **Drying leaves it behind.** Where thin water dries, its dirt becomes
    waste on that tile, a thousandth of a unit a grain.
 4. **Dirt breaks down**, last: every tile that holds dirt loses
    `waste.decay` grains, or all it has if that is less.
 
-So waste dumped in a stream runs downstream and thins as it goes, waste
+A share is rounded down, so thin dirt in slow water stops moving, and
+lies where it is until it breaks down: the dirt of a river does not all
+reach its sink. So waste dumped in a stream runs downstream and thins as it goes, waste
 dumped in a lake fouls the lake and the lake recovers if the dumping
 stops, and a spill that dries on open ground leaves its waste where the
 water gave out. Dirty water does not hurt a bot, and it floods as clean

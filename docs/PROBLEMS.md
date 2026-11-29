@@ -32,7 +32,7 @@ on every CI run. Do not hand-edit half of it, and do not restate it anywhere
 else; other docs cite entries and their relationships, never totals. There is one
 status block and it is rewritten in place: `git log -p` is the history.
 
-**Status 2026-11-29: 13 opened, 11 fixed — 2 open.**
+**Status 2026-11-29: 13 opened, 12 fixed — 1 open.**
 
 ## Open
 
@@ -51,17 +51,3 @@ conversion and never rechecked against deconstruction once Q42 made it the
 way to take a printer down. The user deferred retuning them to
 playtesting; this entry holds the arithmetic until then, and closes with
 the commit that changes the numbers or the rule.
-
-**P13 — The code lags Q69: no waste**
-
-Q69 ruled that buildings make waste, that bots haul it to a landfill, a
-composter or an incinerator or dump it, that it hurts a bot on the
-ground and turns water dirty, and that a purifier strains it out;
-`10`, with `02`, `03`, `06`, `07`, `08` and `09`, states it as current.
-None of it is built. The sim has no `waste` resource, no model makes
-or keeps any, there is no `clogged`, no `dump`, no waste or dirt on a
-tile, no dirt in a tank and no `fouled`; the data has none of the rows;
-the renderer draws none of it; and the starter library hauls none. The
-work is [T52](TASKS.md), [T53](TASKS.md), [T54](TASKS.md) and
-[T55](TASKS.md), and this entry closes with the commit that finishes
-the last of them.
