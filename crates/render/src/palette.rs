@@ -3,6 +3,7 @@
 //! Ported from the predecessor's `palette.rs`; nothing here is read back
 //! by the sim.
 
+use crate::lie::{self, Lie};
 use crate::views::{self, QUADS, STEPS, Tint, VIEWS};
 use crate::waste::{MARK_SIDE, MURK_STEPS, Mark};
 use bevy::asset::RenderAssetUsages;
@@ -765,61 +766,43 @@ pub const TANK_RIM: f32 = 0.05;
 pub const SPOUT_POST: Vec3 = Vec3::new(0.11, 0.22, 0.11);
 pub const SPOUT_ARM: f32 = 0.16;
 
-/// How far a ramp runs out from the foot of the step it climbs, and half
-/// its width, in tiles (Q65).
-pub const RAMP_RUN: f32 = 0.45;
-pub const RAMP_HALF: f32 = 0.3;
+/// A flat layer that lies on a tile's ground, and is drawn as the ground
+/// lies where that is not level (`docs/07`; Q71; [`lie::sheet`]). Each
+/// names a mesh of its own on every lie, since most are see-through and
+/// can cover one another (`crates/render/CLAUDE.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Drape {
+    Paint,
+    PaintPlan,
+    PaintHatch,
+    GroundFrame,
+    GroundHatch,
+    WirePlan,
+    WireHatch,
+    PipePlan,
+    PipeHatch,
+    Hover,
+    Select,
+    /// A view's tint, by the mesh it takes among `tint_quads`.
+    Tint(usize),
+}
 
-/// The ramp at a step of one level (`docs/07`; Q65): a wedge lying on the
-/// lower tile, its high edge against the tile to the north (-Z) and a
-/// level up, its toe [`RAMP_RUN`] out. Its origin is the lower tile's
-/// centre, on its surface; a turn about Y points it at another side. The
-/// face against the step and the one on the ground are never seen, and
-/// are not built.
-pub fn ramp_mesh() -> Mesh {
-    let (w, rise) = (RAMP_HALF, LEVEL_RISE);
-    let (edge, toe) = (-0.5, -0.5 + RAMP_RUN);
-    let slope = Vec3::new(0.0, RAMP_RUN, rise).normalize();
-    // (corners, normal): the slope's quad as two triangles, then a side
-    // each, wound counter-clockwise seen from outside.
-    let faces: [(&[[f32; 3]], Vec3); 3] = [
-        (
-            &[
-                [-w, 0.0, toe],
-                [w, 0.0, toe],
-                [w, rise, edge],
-                [-w, 0.0, toe],
-                [w, rise, edge],
-                [-w, rise, edge],
-            ],
-            slope,
-        ),
-        (
-            &[[-w, 0.0, toe], [-w, rise, edge], [-w, 0.0, edge]],
-            Vec3::NEG_X,
-        ),
-        (&[[w, 0.0, toe], [w, 0.0, edge], [w, rise, edge]], Vec3::X),
-    ];
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut uvs = Vec::new();
-    for (corners, normal) in faces {
-        for c in corners {
-            positions.push(*c);
-            normals.push(normal.to_array());
-            // The ground's art, laid as it lies on the tile under it.
-            uvs.push([c[0] + 0.5, c[2] + 0.5]);
+impl Drape {
+    /// Half the layer's extent east and south, and how far its face
+    /// lies over where it is placed: what its flat mesh has.
+    pub fn shape(self) -> ((f32, f32), f32) {
+        match self {
+            Drape::Paint | Drape::PaintHatch | Drape::Hover | Drape::Select => {
+                ((0.45, 0.45), MARK_HALF)
+            }
+            Drape::PaintPlan => ((0.45 * 0.6, 0.45 * 0.6), MARK_HALF),
+            Drape::GroundFrame => ((0.43, 0.43), 0.007),
+            Drape::GroundHatch => ((0.4, 0.4), MARK_HALF),
+            Drape::WirePlan | Drape::WireHatch => ((0.35, 0.07), 0.006),
+            Drape::PipePlan | Drape::PipeHatch => ((0.1, 0.35), 0.006),
+            Drape::Tint(_) => ((TINT_SIDE / 2.0, TINT_SIDE / 2.0), 0.0),
         }
     }
-    let indices = (0..positions.len() as u32).collect();
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// A machine's body as half extents: its mesh, and the outline drawn round
@@ -1104,8 +1087,13 @@ pub struct Palette {
     /// layers, so a mesh each.
     pub ground_plan_block: Handle<Mesh>,
     pub ground_hatch_quad: Handle<Mesh>,
-    /// The ramp at a step of one level ([`ramp_mesh`]).
-    pub ramp_wedge: Handle<Mesh>,
+    /// The ground of a tile that is not level (Q71): its top by how it
+    /// lies, the earth under it by that and how many levels high it
+    /// stands, and each flat layer laid on it; made as they are first
+    /// wanted.
+    pub slopes: HashMap<Lie, Handle<Mesh>>,
+    pub banks: HashMap<(Lie, u8), Handle<Mesh>>,
+    pub draped: HashMap<(Drape, Lie), Handle<Mesh>>,
     /// The tint a view of the map lays over a tile (Q70), a flat quad
     /// facing up: a copy for each step of the ramp, and another for
     /// each step on a remembered tile ([`Tint::quad`]). See-through,
@@ -1421,7 +1409,9 @@ impl Palette {
             ground_plan_frame: meshes.add(Cuboid::new(0.86, 0.014, 0.86)),
             ground_plan_block: meshes.add(Cuboid::new(0.8, 1.0, 0.8)),
             ground_hatch_quad: meshes.add(Cuboid::new(0.8, 2.0 * MARK_HALF, 0.8)),
-            ramp_wedge: meshes.add(ramp_mesh()),
+            slopes: HashMap::new(),
+            banks: HashMap::new(),
+            draped: HashMap::new(),
             haze_layers: meshes.add(haze_mesh()),
             haze_layers_kept: meshes.add(haze_mesh()),
             tint_quads: (0..QUADS)
@@ -1686,6 +1676,51 @@ impl Palette {
         Some((mesh.clone(), mat.clone()))
     }
 
+    /// The top of a ground tile that lies as `lie` (Q71): the tile's
+    /// face, as wide as a level tile's slab, with the ground's art laid
+    /// on it as on the slab's. Its origin is the tile's centre on its
+    /// face.
+    pub fn slope(&mut self, meshes: &mut Assets<Mesh>, lie: Lie) -> Handle<Mesh> {
+        self.slopes
+            .entry(lie)
+            .or_insert_with(|| meshes.add(lie::sheet(lie, (0.48, 0.48), 0.0)))
+            .clone()
+    }
+
+    /// The earth under such a tile `level` levels high: walls from its
+    /// rim down to the foot of the lowest ground.
+    pub fn bank(&mut self, meshes: &mut Assets<Mesh>, lie: Lie, level: u8) -> Handle<Mesh> {
+        self.banks
+            .entry((lie, level))
+            .or_insert_with(|| {
+                let depth = f32::from(level) * LEVEL_RISE + 2.0 * SLAB_HALF;
+                meshes.add(lie::walls(lie, 0.48, depth))
+            })
+            .clone()
+    }
+
+    /// The mesh of a flat layer on a tile that lies as `lie`: `flat`,
+    /// the layer's own, on level ground, and elsewhere the layer drawn
+    /// as the ground lies, placed where the flat one would be.
+    pub fn lay(
+        &mut self,
+        meshes: &mut Assets<Mesh>,
+        layer: Drape,
+        lie: Lie,
+        flat: &Handle<Mesh>,
+    ) -> Handle<Mesh> {
+        if lie.is_flat() {
+            return flat.clone();
+        }
+        self.draped
+            .entry((layer, lie))
+            .or_insert_with(|| {
+                let (half, lift) = layer.shape();
+                meshes.add(lie::sheet(lie, half, lift))
+            })
+            .clone()
+    }
+
     /// The sheet a tile's water is drawn as at a murk
     /// (`crate::waste::murk`): its mesh and its live material. Clean
     /// water's own at none, and a mesh and a material of its own for
@@ -1779,42 +1814,6 @@ mod tests {
     /// Two bots on adjacent tiles staring at each other must not touch:
     /// everything past the face plane has to fit in half the inter-face
     /// gap with daylight to spare.
-    /// The ramp's faces are wound the way their normals point, or one
-    /// would be culled and the wedge show hollow; and it stays on its
-    /// tile, a level high at the step's edge and on the ground at its toe.
-    #[test]
-    fn the_ramp_is_a_wedge_wound_outward() {
-        let mesh = ramp_mesh();
-        let positions: Vec<Vec3> = mesh
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-            .and_then(|a| a.as_float3())
-            .unwrap()
-            .iter()
-            .map(|p| Vec3::from_array(*p))
-            .collect();
-        let normals: Vec<Vec3> = mesh
-            .attribute(Mesh::ATTRIBUTE_NORMAL)
-            .and_then(|a| a.as_float3())
-            .unwrap()
-            .iter()
-            .map(|n| Vec3::from_array(*n))
-            .collect();
-        assert_eq!(positions.len() % 3, 0);
-        for (tri, n) in positions.chunks(3).zip(normals.chunks(3)) {
-            let facing = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize();
-            assert!(
-                facing.dot(n[0]) > 0.99,
-                "{tri:?} faces {facing}, not {}",
-                n[0]
-            );
-        }
-        for p in &positions {
-            assert!(p.x.abs() <= RAMP_HALF && (-0.5..=0.0).contains(&p.z));
-            let at_edge = p.z == -0.5;
-            assert!(p.y == 0.0 || (at_edge && p.y == LEVEL_RISE), "{p}");
-        }
-    }
-
     /// An aqueduct's arch is its trough and two legs, standing on feet
     /// [`AQUEDUCT_LEGS`] under the trough and no wider than its tile.
     #[test]

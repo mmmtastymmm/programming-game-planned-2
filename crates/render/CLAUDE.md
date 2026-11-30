@@ -67,6 +67,14 @@ either order, and two of different colors would not. A new translucent
 layer over paint, or over any other translucent mesh, follows the same
 rule.
 
+Ground that slopes (Q71) keeps the rule a layer at a time. A flat layer
+on a tile whose ground is not level is drawn as the ground lies, in a
+mesh made for that layer on that shape of tile (`Palette::lay`, keyed by
+`Drape` and `Lie`): each `Drape` is one of the layers above, a tint's
+one for each of `tint_quads`, so two layers never share a draped mesh
+any more than they share a flat one. A new layer that lies on the
+ground needs a `Drape` of its own, and must not borrow another's.
+
 **Reproducing it.** It takes scale: paint most of the screen, put the layer
 over all of it, and compare a burst of consecutive frames. A three-tile test
 passes either way.
