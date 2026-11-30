@@ -3359,6 +3359,7 @@ mod tests {
             pipes: BTreeSet::new(),
             waste: lang::Num::ZERO,
             dirt: 0,
+            smog: 0,
             building: None,
         }
     }

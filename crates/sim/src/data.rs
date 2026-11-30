@@ -119,6 +119,10 @@ pub struct ModelData {
     /// The most water a purifier passes a tick: written in levels and
     /// kept in whole parts, as `pump_rate` is.
     pub purify_rate: u32,
+    /// The smog a building of the model makes in a tick it works
+    /// (`docs/11`, Making it; Q70): a whole number, zero where a row
+    /// says nothing.
+    pub smog_rate: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,6 +173,7 @@ pub struct WorldData {
     pub height: HeightData,
     pub water: WaterData,
     pub waste: WasteData,
+    pub smog: SmogData,
     /// Per resource kind: the largest cap and regrowth a map may set.
     pub deposit_max: BTreeMap<String, (Num, Num)>,
     pub overlays: Vec<String>,
@@ -222,6 +227,18 @@ pub struct WasteData {
     pub fouled_damage: Num,
     /// The grains of dirt a tile's water, and a tank's, loses a tick.
     pub decay: u32,
+}
+
+/// `[smog]` (`docs/11`, Data; Q70): how fast smog thins, and what it
+/// does to a bot standing in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SmogData {
+    /// The smog every tile that holds any loses a tick; never zero.
+    pub decay: u32,
+    /// The smog on a tile from which a bot standing on it is harmed.
+    pub harm: u32,
+    /// The health such a bot loses a tick.
+    pub damage: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,11 +466,15 @@ impl MachinesData {
                     "compost_rate" => d.compost_rate = num(FILE, &key(k), v)?,
                     "burn_rate" => d.burn_rate = num(FILE, &key(k), v)?,
                     "purify_rate" => d.purify_rate = levels(&key(k), v)?,
+                    "smog_rate" => {
+                        d.smog_rate = u32::try_from(uint(FILE, &key(k), v)?)
+                            .map_err(|_| err(FILE, format!("`{}` is too large", key(k))))?
+                    }
                     other => {
                         return Err(err(
                             FILE,
                             format!(
-                                "`model.{name}.{other}` is not a field docs/02, docs/08, docs/09 or docs/10 names"
+                                "`model.{name}.{other}` is not a field docs/02, docs/08, docs/09, docs/10 or docs/11 names"
                             ),
                         ));
                     }
@@ -789,6 +810,28 @@ impl WorldData {
         if waste.grains == 0 {
             return Err(err(FILE, "`waste.grains` is zero"));
         }
+        // `[smog]` (`docs/11`, Data): `decay` and `harm` whole numbers
+        // of smog, `damage` a num.
+        let smog_t = get(FILE, &t, "smog")?
+            .as_table()
+            .ok_or_else(|| err(FILE, "`smog` is not a table"))?;
+        let amount = |key: &str| -> D<u32> {
+            let name = format!("smog.{key}");
+            let v = uint(FILE, &name, get(FILE, smog_t, key)?)?;
+            u32::try_from(v).map_err(|_| err(FILE, format!("`{name}` is too large")))
+        };
+        let smog = SmogData {
+            decay: amount("decay")?,
+            harm: amount("harm")?,
+            damage: num(FILE, "smog.damage", get(FILE, smog_t, "damage")?)?,
+        };
+        // Smog that never thins never clears (`docs/11`, Data).
+        if smog.decay == 0 {
+            return Err(err(FILE, "`smog.decay` is zero"));
+        }
+        if smog.damage < Num::ZERO {
+            return Err(err(FILE, "`smog.damage` is negative"));
+        }
         let dep_t = get(FILE, &t, "deposit")?
             .as_table()
             .ok_or_else(|| err(FILE, "`deposit` is not a table"))?;
@@ -820,6 +863,7 @@ impl WorldData {
             height,
             water,
             waste,
+            smog,
             deposit_max,
             overlays,
             speed_steps,
@@ -1010,6 +1054,49 @@ mod tests {
         )
         .expect_err("negative");
         assert!(e.message.contains("compost_rate"), "{e}");
+    }
+
+    /// Q70 (`docs/11`, Data): the smog table as shipped, a model's
+    /// `smog_rate` zero where its row says nothing and above it for the
+    /// incinerator alone, and `decay` refused at zero.
+    #[test]
+    fn the_smog_table_loads_and_decay_is_never_zero() {
+        let d = Data::load().expect("data");
+        let s = d.world.smog;
+        assert_eq!((s.decay, s.harm), (2, 60));
+        assert_eq!(s.damage, Num::parse_literal("0.1").unwrap());
+        let makers: Vec<(&str, u32)> = d
+            .machines
+            .models
+            .iter()
+            .filter(|(_, m)| m.smog_rate > 0)
+            .map(|(name, m)| (name.as_str(), m.smog_rate))
+            .collect();
+        assert_eq!(makers, [("incinerator", 120)]);
+        let swap = |from: &str, to: &str| {
+            assert!(
+                WORLD_TOML.contains(from),
+                "the shipped table lacks {from:?}"
+            );
+            WorldData::parse(&WORLD_TOML.replace(from, to))
+                .expect_err(to)
+                .message
+        };
+        assert!(swap("decay = 2\nharm", "decay = 0\nharm").contains("smog.decay"));
+        assert!(swap("harm = 60", "harm = -1").contains("smog.harm"));
+        assert!(
+            swap("damage = \"0.1\"\n\n[deposit", "damage = -1\n\n[deposit").contains("smog.damage")
+        );
+        assert!(swap("harm = 60\n", "").contains("harm"));
+        // A level of nothing is allowed: every tile is then at it.
+        WorldData::parse(&WORLD_TOML.replace("harm = 60", "harm = 0")).expect("no level");
+        let e = MachinesData::parse(&MACHINES_TOML.replace("smog_rate = 120", "smog_rate = -1"))
+            .expect_err("negative");
+        assert!(e.message.contains("smog_rate"), "{e}");
+        let e =
+            MachinesData::parse(&MACHINES_TOML.replace("smog_rate = 120", "smog_rate = \"0.5\""))
+                .expect_err("half a smog");
+        assert!(e.message.contains("smog_rate"), "{e}");
     }
 
     #[test]

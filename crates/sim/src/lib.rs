@@ -10,7 +10,8 @@
 //! [`moving`] pace, falls and bonks,
 //! [`power`] grids and the power step, [`water`] the water on the
 //! ground, [`network`] the water buildings pipe, [`waste`] the waste
-//! buildings make, [`records`] what programs read,
+//! buildings make, [`smog`] the smog they put in the air, [`records`]
+//! what programs read,
 //! [`host`] the game builtins as the
 //! language's host, [`tick`] the nine steps and the state hash,
 //! [`snapshot`] what the renderer reads, [`script`] scripted teams,
@@ -31,6 +32,7 @@ pub mod records;
 pub mod rng;
 pub mod script;
 pub mod sense;
+pub mod smog;
 pub mod snapshot;
 pub mod tick;
 pub mod waste;

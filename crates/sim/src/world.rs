@@ -122,6 +122,12 @@ pub struct Tile {
     /// The dirt in the water standing on it, in grains (`docs/10`, Dirty
     /// water): `waste.grains` of them to a unit of waste, zero from a map.
     pub dirt: u32,
+    /// The smog on it (Q70; `docs/11`, Smog on a tile): zero or more, on
+    /// every tile whatever its terrain and its height, and zero from a
+    /// map. Only the smog step changes it; anything else that does must
+    /// go by [`World::set_smog`], which keeps the step's own index of
+    /// the tiles that hold any.
+    pub smog: u32,
     /// Per team; absent means no plans.
     pub plans: BTreeMap<TeamId, Plans>,
 }
@@ -415,6 +421,10 @@ pub struct Machine {
     /// takes it with it: its tank's water goes to the ground water, which
     /// holds no dirt.
     pub dirt: u32,
+    /// Whether it burned waste in the last power step (Q70; `docs/11`,
+    /// Making it): set there for a building whose model has a
+    /// `burn_rate`, and false as built and on every other model.
+    pub burning: bool,
     /// `low_power` fell due during the machine's own slice, where its
     /// program is out of its body: the interpreter collects it after the
     /// call that caused it (`Host::take_raised`). Never set between calls.
@@ -570,6 +580,8 @@ pub struct MachineRecord {
     pub fouled: Option<bool>,
     /// The grains of dirt in its tank's water (`docs/10`).
     pub dirt: u32,
+    /// A building's `burning` (`docs/11`); absent on a bot.
+    pub burning: Option<bool>,
 }
 
 impl MachineRecord {
@@ -602,6 +614,7 @@ impl MachineRecord {
             clogged: m.is_building().then_some(m.clogged),
             fouled: m.is_building().then_some(m.fouled),
             dirt: m.dirt,
+            burning: m.is_building().then_some(m.burning),
         }
     }
 }
@@ -633,6 +646,8 @@ pub struct TileMemory {
     /// last seen (Q69; `docs/10`).
     pub waste: Num,
     pub dirt: u32,
+    /// The smog on it, as last seen (Q70; `docs/11`).
+    pub smog: u32,
     pub building: Option<MachineRecord>,
 }
 
@@ -803,6 +818,12 @@ pub struct World {
     /// tile whose `dirt` is above zero is here, and a tile here whose
     /// dirt has gone is dropped by the next step. Derived, never hashed.
     pub(crate) dirty: BTreeSet<usize>,
+    /// The tiles that hold smog, which are all the smog step looks at
+    /// (`docs/11`, The smog step): every tile whose `smog` is above
+    /// zero is here, and the step drops a tile whose smog has gone.
+    /// Kept by the step and by [`World::set_smog`]. Derived, never
+    /// hashed.
+    pub(crate) smoggy: BTreeSet<usize>,
 }
 
 impl World {
@@ -829,6 +850,7 @@ impl World {
                 pipes: BTreeSet::new(),
                 waste: Num::ZERO,
                 dirt: 0,
+                smog: 0,
                 plans: BTreeMap::new(),
             })
             .collect();
@@ -872,6 +894,7 @@ impl World {
             stirred: BTreeSet::new(),
             heaped: BTreeSet::new(),
             dirty: BTreeSet::new(),
+            smoggy: BTreeSet::new(),
         };
         for idx in wet_at_start {
             world.stir(idx);
@@ -904,6 +927,7 @@ impl World {
                     pipes: BTreeSet::new(),
                     waste: Num::ZERO,
                     dirt: 0,
+                    smog: 0,
                     building: None,
                 })
                 .collect();
@@ -990,6 +1014,7 @@ impl World {
                     clogged: m.clogged,
                     fouled: m.fouled,
                     dirt: m.dirt,
+                    burning: m.burning,
                     low_power_due: m.low_power_due,
                     program: m.program.as_ref().map(|p| p.deep_copy()),
                     log: m.log.clone(),
@@ -1046,6 +1071,7 @@ impl World {
             stirred: self.stirred.clone(),
             heaped: self.heaped.clone(),
             dirty: self.dirty.clone(),
+            smoggy: self.smoggy.clone(),
         }
     }
 
@@ -1300,6 +1326,8 @@ impl World {
                 clogged: false,
                 fouled: false,
                 dirt: 0,
+                // Nothing has burned in a building just built (`docs/11`).
+                burning: false,
                 low_power_due: false,
                 program,
                 log: Vec::new(),

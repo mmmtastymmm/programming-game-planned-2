@@ -297,8 +297,9 @@ impl Sim {
         }
         // 7. Regrowth, then the waste step, team by team (`docs/10`),
         // then the network step, team by team, then the water step
-        // (`docs/09`). The rosters of step 6 still stand: nothing since
-        // has added or removed a machine.
+        // (`docs/09`), then the smog step (`docs/11`). The rosters of
+        // step 6 still stand: nothing since has added or removed a
+        // machine.
         self.regrow();
         let teams: Vec<TeamId> = self.world.teams.keys().copied().collect();
         for team in &teams {
@@ -316,6 +317,9 @@ impl Sim {
             self.world.network_step(team, &roster.machines);
         }
         self.world.water_step();
+        // Then the smog step (`docs/11`): the buildings that worked
+        // this tick add theirs, smog spreads and thins.
+        self.world.smog_step();
         // 8. The vision pass.
         self.vision_pass();
         // The sounds emitted this tick are heard next tick.
@@ -972,7 +976,7 @@ impl Sim {
     }
 
     /// Step 4 up to the removals: attacks, this tick's falls, printer
-    /// defence, flooding and waste underfoot, summed per target; `dying`
+    /// defence, flooding, waste underfoot and smog, summed per target; `dying`
     /// and `death` raised. It leaves in `world.dead` every
     /// machine the step removes, in the order it removes them, and returns
     /// the ones this step's damage killed — the rest died in their own
@@ -1033,6 +1037,20 @@ impl Sim {
                 if w.tile(m.pos).is_some_and(|t| t.waste > Num::ZERO) {
                     let d = hits.entry(m.id).or_insert(Num::ZERO);
                     *d = d.checked_add(waste).unwrap_or(Num::MAX);
+                }
+            }
+        }
+        // Every bot standing on a tile whose smog is at least
+        // `smog.harm` loses `smog.damage`; thinner smog does nothing,
+        // and none does anything to a building (`docs/11`, What it
+        // does). With no smog anywhere no tile is at a `harm` above
+        // nothing, and the bots are not walked.
+        let smog = w.data.world.smog;
+        if smog.damage > Num::ZERO && (smog.harm == 0 || w.any_smog()) {
+            for m in w.machines.values().filter(|m| m.is_bot()) {
+                if w.tile(m.pos).is_some_and(|t| t.smog >= smog.harm) {
+                    let d = hits.entry(m.id).or_insert(Num::ZERO);
+                    *d = d.checked_add(smog.damage).unwrap_or(Num::MAX);
                 }
             }
         }
@@ -1198,6 +1216,8 @@ impl Sim {
                 // The waste lying on it and the dirt in its water (Q69).
                 mem.waste = tile.waste;
                 mem.dirt = tile.dirt;
+                // And its smog (Q70).
+                mem.smog = tile.smog;
                 let building = buildings.get(&p);
                 if mem.building.as_ref() != building {
                     mem.building = building.cloned();
@@ -1311,6 +1331,8 @@ impl Sim {
                     // Its waste and its water's dirt, as last seen (Q69).
                     h.write_bytes(&m.waste.raw().to_le_bytes());
                     h.write_u32(m.dirt);
+                    // Its smog, as last seen (Q70).
+                    h.write_u32(m.smog);
                     match &m.building {
                         None => h.write_u8(0),
                         Some(b) => {
@@ -1337,6 +1359,8 @@ impl Sim {
             // grains (Q69; `docs/10`).
             h.write_bytes(&t.waste.raw().to_le_bytes());
             h.write_u32(t.dirt);
+            // Its smog (Q70; `docs/11`).
+            h.write_u32(t.smog);
         }
         // The ground water (Q65; `docs/09`).
         h.write_u64(w.ground_water);
@@ -1521,6 +1545,11 @@ fn write_record(h: &mut Fnv1a, r: &MachineRecord) {
         }
     }
     h.write_u32(r.dirt);
+    // Whether a building burned in the last power step (Q70; `docs/11`).
+    match r.burning {
+        None => h.write_u8(0),
+        Some(b) => h.write_u8(u8::from(b).saturating_add(1)),
+    }
 }
 
 /// Load a bundle from the log's files (`docs/01`, The bundle).

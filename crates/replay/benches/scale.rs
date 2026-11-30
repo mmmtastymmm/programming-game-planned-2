@@ -14,6 +14,7 @@
 //! cargo bench -p replay --bench scale -- --hash-every 0 2000   # step only
 //! cargo bench -p replay --bench scale -- --side 98 --program wait 500
 //! cargo bench -p replay --bench scale -- --water 500   # a river and a lake
+//! cargo bench -p replay --bench scale -- --smog 500    # burning incinerators
 //! ```
 //!
 //! `--side` fixes the map's side instead of sizing it to the bots, and
@@ -21,7 +22,10 @@
 //! per-machine work can be told from the interpreter's. `--water` cuts a
 //! river along the map's north edge, a spring at its west end and a sink
 //! at its east, and a lake at rest south of its middle, and adds a column
-//! for what the water step costs (`docs/09`).
+//! for what the water step costs (`docs/09`). `--smog` places burning
+//! incinerators across the map, one for every twenty-five bots and never
+//! fewer than four, each with fuel by fiat for the whole run, and adds a
+//! column for what the smog step costs (`docs/11`).
 //!
 //! Columns: `step ms` and `hash ms` are per call; `ticks/s` is the window's
 //! wall-clock rate with hashing as configured; `bot-ticks/s` is that times
@@ -30,7 +34,10 @@
 //! during the window, so a run whose programs did nothing shows as such.
 //! `water ms` is one water step, timed alone on a copy of the world that
 //! runs nothing else, so the river it times is the one the match has; and
-//! `wet` is how many tiles held water at the window's end.
+//! `wet` is how many tiles held water at the window's end. `smog ms` is
+//! one smog step, timed alone in the same way on the same copy, whose
+//! incinerators go on burning as they were when it was taken; and `smoggy`
+//! is how many tiles held smog at the window's end.
 //!
 //! Wall-clock and floats are fine here: this file is outside `src/`, and
 //! nothing it computes reaches a hash. The arithmetic lint is relaxed for
@@ -164,6 +171,10 @@ struct Row {
     /// The water steps timed alone, with how many, and the wet tiles at
     /// the end; nothing on a dry map.
     water: Option<(Duration, u64, usize)>,
+    /// The smog steps timed alone, with how many, the incinerators that
+    /// burned and the tiles holding smog at the end; nothing without
+    /// `--smog`.
+    smog: Option<(Duration, u64, usize, usize)>,
 }
 
 fn bench(
@@ -173,6 +184,7 @@ fn bench(
     side: Option<i32>,
     program: &str,
     water: bool,
+    smog: bool,
 ) -> Row {
     // Room to patrol: about four tiles per bot, never smaller than the first map.
     let side_for = ((4 * n) as f64).sqrt().ceil() as i32 + 8;
@@ -238,6 +250,40 @@ fn bench(
     }
     assert_eq!(placed, n, "the map is too small for {n} bots");
 
+    // With `--smog`, incinerators by fiat, spread evenly over the free
+    // dry tiles the bots were not dealt, each with more fuel than the
+    // run burns: one for every twenty-five bots, and never fewer than
+    // four.
+    if smog {
+        let default = sim.world.data.world.height.default;
+        let free: Vec<TilePos> = (lo.y + 1..=hi.y)
+            .step_by(2)
+            .flat_map(|y| {
+                (lo.x + 1..=hi.x)
+                    .step_by(2)
+                    .map(move |x| TilePos::new(x, y))
+            })
+            .filter(|p| sim.world.passable(*p) && !sim.world.occupied(*p))
+            .filter(|p| {
+                sim.world
+                    .tile(*p)
+                    .is_some_and(|t| t.height.level() == default && t.deposit.is_none())
+            })
+            .collect();
+        let burners = (n / 25).max(4);
+        assert!(free.len() >= burners, "no room for {burners} incinerators");
+        let fuel = lang::Num::from_int(1000).expect("fuel");
+        for i in 0..burners {
+            let p = free[(2 * i + 1) * free.len() / (2 * burners)];
+            let team = TeamId((i % teams) as u32);
+            let id = sim
+                .world
+                .place(Model::Incinerator, team, p, Some("incinerator".into()));
+            let m = sim.world.machines.get_mut(&id).expect("placed");
+            m.store.insert("waste".into(), fuel);
+        }
+    }
+
     for _ in 0..WARMUP {
         sim.step(&[], &[]);
     }
@@ -250,9 +296,13 @@ fn bench(
         .collect();
 
     // The water step alone, on a copy that runs nothing else: the same
-    // river from the same state, a step for each tick of the window.
-    let mut still = water.then(|| sim.world.copy());
+    // river from the same state, a step for each tick of the window. And
+    // the smog step alone, on the same copy: its incinerators burn as
+    // they did in the tick it was taken, so the plumes it times grow as
+    // the match's do.
+    let mut still = (water || smog).then(|| sim.world.copy());
     let mut water_time = Duration::ZERO;
+    let mut smog_time = Duration::ZERO;
 
     let mut step = Duration::ZERO;
     let mut hash = Duration::ZERO;
@@ -265,9 +315,16 @@ fn bench(
         step += t.elapsed();
         ticks += 1;
         if let Some(w) = still.as_mut() {
-            let t = Instant::now();
-            w.water_step();
-            water_time += t.elapsed();
+            if water {
+                let t = Instant::now();
+                w.water_step();
+                water_time += t.elapsed();
+            }
+            if smog {
+                let t = Instant::now();
+                w.smog_step();
+                smog_time += t.elapsed();
+            }
         }
         if hash_every > 0 && ticks % hash_every == 0 {
             let t = Instant::now();
@@ -292,6 +349,8 @@ fn bench(
         .map(|p| p.state_bytes().len())
         .sum();
     let wet = sim.world.tiles.iter().filter(|t| t.water > 0).count();
+    let burning = sim.world.machines.values().filter(|m| m.burning).count();
+    let smoggy = sim.world.tiles.iter().filter(|t| t.smog > 0).count();
     Row {
         teams,
         bots,
@@ -303,6 +362,7 @@ fn bench(
         vm_bytes,
         moved,
         water: water.then_some((water_time, ticks, wet)),
+        smog: smog.then_some((smog_time, ticks, burning, smoggy)),
     }
 }
 
@@ -312,6 +372,7 @@ fn main() {
     let mut side: Option<i32> = None;
     let mut program = String::from("starter");
     let mut water = false;
+    let mut smog = false;
     let mut counts: Vec<usize> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -337,6 +398,7 @@ fn main() {
             }
             "--program" => program = args.next().expect("--program starter|wait"),
             "--water" => water = true,
+            "--smog" => smog = true,
             "--bench" => {}
             s => counts.push(s.parse().unwrap_or_else(|_| panic!("not a bot count: {s}"))),
         }
@@ -345,7 +407,7 @@ fn main() {
         counts = vec![20, 100, 500, 2000];
     }
     println!(
-        "{:>5} {:>6} {:>7} {:>5} {:>10} {:>10} {:>9} {:>12} {:>8} {:>7} {:>9} {:>6}",
+        "{:>5} {:>6} {:>7} {:>5} {:>10} {:>10} {:>9} {:>12} {:>8} {:>7} {:>9} {:>6} {:>9} {:>7} {:>7}",
         "teams",
         "bots",
         "map",
@@ -357,16 +419,27 @@ fn main() {
         "vm KB",
         "moved",
         "water ms",
-        "wet"
+        "wet",
+        "smog ms",
+        "burning",
+        "smoggy"
     );
     for n in counts {
-        let r = bench(teams, n, hash_every, side, &program, water);
+        let r = bench(teams, n, hash_every, side, &program, water, smog);
         let (water_ms, wet) = match r.water {
             Some((time, steps, wet)) if steps > 0 => (
                 format!("{:.4}", time.as_secs_f64() * 1e3 / steps as f64),
                 wet.to_string(),
             ),
             _ => ("-".to_string(), "-".to_string()),
+        };
+        let (smog_ms, burning, smoggy) = match r.smog {
+            Some((time, steps, burning, smoggy)) if steps > 0 => (
+                format!("{:.4}", time.as_secs_f64() * 1e3 / steps as f64),
+                burning.to_string(),
+                smoggy.to_string(),
+            ),
+            _ => ("-".to_string(), "-".to_string(), "-".to_string()),
         };
         let wall = (r.step + r.hash).as_secs_f64();
         let hash_ms = if r.hashes == 0 {
@@ -375,7 +448,7 @@ fn main() {
             r.hash.as_secs_f64() * 1e3 / r.hashes as f64
         };
         println!(
-            "{:>5} {:>6} {:>7} {:>5} {:>10.3} {:>10.3} {:>9.1} {:>12.0} {:>8} {:>7} {:>9} {:>6}",
+            "{:>5} {:>6} {:>7} {:>5} {:>10.3} {:>10.3} {:>9.1} {:>12.0} {:>8} {:>7} {:>9} {:>6} {:>9} {:>7} {:>7}",
             r.teams,
             r.bots,
             format!("{}x{}", r.side, r.side),
@@ -388,6 +461,9 @@ fn main() {
             r.moved,
             water_ms,
             wet,
+            smog_ms,
+            burning,
+            smoggy,
         );
     }
 }

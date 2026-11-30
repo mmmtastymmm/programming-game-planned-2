@@ -162,6 +162,11 @@ pub fn machine_record(world: &mut World, r: &MachineRecord) -> Value {
     }
     let per_unit = world.data.world.waste.grains;
     fields.push(("dirt", waste_units(u64::from(r.dirt), per_unit)));
+    // Whether a building burned waste in the last power step (`docs/11`,
+    // What a program reads).
+    if let Some(burning) = r.burning {
+        fields.push(("burning", Value::Bool(burning)));
+    }
     record("machine", fields)
 }
 
@@ -229,6 +234,12 @@ pub fn tile_record(world: &mut World, team: TeamId, p: TilePos) -> Value {
         (t.waste, t.dirt)
     } else {
         (mem.waste, mem.dirt)
+    };
+    // Its smog, a whole number, the same way (Q70; `docs/11`).
+    let smog = if mem.state == TileState::Visible {
+        world.tiles[idx].smog
+    } else {
+        mem.smog
     };
     let per_unit = world.data.world.waste.grains;
     // Water is read in levels, a `num`, however finely the sim counts it.
@@ -350,6 +361,7 @@ pub fn tile_record(world: &mut World, team: TeamId, p: TilePos) -> Value {
             // Dirt is read in units of waste, as water is in levels.
             ("waste", Value::Num(waste)),
             ("dirt", waste_units(u64::from(dirt), per_unit)),
+            ("smog", int(i128::from(smog))),
             ("plans", plans_v),
         ],
     )
