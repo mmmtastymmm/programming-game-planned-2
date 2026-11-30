@@ -40,7 +40,8 @@ in ascending entity id adds its model's `smog_rate` to the smog of its
 own tile, if it **worked** this tick:
 
 - a building whose model has a `burn_rate` (`10`) worked if it burned
-  in this tick's power step, which its `burning` attribute says;
+  in this tick's power step, which its `burning` attribute says, even
+  if this tick's water step has since flooded it;
 - any other building worked unless it is dark (`08`), dry (`09`),
   clogged (`10`) or flooded.
 
@@ -68,9 +69,14 @@ order:
 
 What the rules add up to:
 
-- **A fifth cannot swing.** As with water (`09`), a tile gives no more
-  than a fifth of a difference to any one neighbour, so two tiles never
-  trade places and a plume only spreads and settles.
+- **A fifth cannot swing far.** A tile gives no more than a fifth of a
+  difference to any one neighbour, so along a row of tiles two never
+  trade places. On open ground a tile gives to four and may take from
+  several, so a thin tile between two thick ones can end a tick above
+  them; that is the rule, and an implementation keeps it.
+- **A steady plume repeats.** In whole numbers a source that keeps
+  going does not reach one fixed state: its plume settles into a short
+  cycle of states, the same size throughout.
 - **A plume has an edge.** Tiles less than five apart exchange nothing,
   and every tile loses `decay` a tick, so a source of a given rate
   feeds a plume of a given size and no more: across the whole plume,
