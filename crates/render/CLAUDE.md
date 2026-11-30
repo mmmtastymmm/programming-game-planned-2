@@ -51,7 +51,13 @@ its dirt, and no layer over it; each step has a mesh of its own among
 `murk_sheets`, since a murky sheet and a clean one can cover each other
 on the screen where one pond stands above another, and sharing
 `water_sheet` would merge the two into one draw. Waste on the ground and
-everything a waste building shows is opaque. A new translucent layer
+everything a waste building shows is opaque. A view's tint (Q70) lies
+over the water sheet and paint and under plans and markers, and two
+tints can cover each other on the screen where a tile stands above
+another: `tint_quads` holds a mesh for each step of the ramp and another
+for each step on a remembered tile, shared with no other layer, so that
+two tints share a mesh only when they share a material, and then they
+blend the same in either order. A new translucent layer
 over paint, or over any other translucent mesh, follows the same rule.
 
 **Reproducing it.** It takes scale: paint most of the screen, put the layer

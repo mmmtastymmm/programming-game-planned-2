@@ -29,8 +29,9 @@ const DIGITS: [KeyCode; 9] = [
 
 /// Keys: `B`/`P`/`O`/`C`/`T`/`G` pick a row of the mark strip and `1`–`9`
 /// arm one of its first nine entries (Q37, Q67), `Escape` disarms, speed with `-`/`=`, `Shift+D` deploys,
-/// `L` toggles the log, `Shift+R` resigns. While a fork is open, `F4` to
-/// `F9` are the debugger's steps (`docs/07`, Stepping).
+/// `L` toggles the log, `V` steps to the next view of the map (Q70),
+/// `Shift+R` resigns. While a fork is open, `F4` to `F9` are the
+/// debugger's steps (`docs/07`, Stepping).
 pub fn keys(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
@@ -69,6 +70,19 @@ pub fn keys(
     }
     if keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::Equal) {
         step_speed(&mut driver.0, &mut state, keys.just_pressed(KeyCode::Equal));
+    }
+    // The views (`docs/07`, Views): the renderer's own, so a replay and
+    // a fork's map have them too, and no command is sent.
+    let chord = [
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ];
+    if keys.just_pressed(KeyCode::KeyV) && !keys.any_pressed(chord) {
+        let next = state.view.next();
+        state.show(next);
+        state.status = format!("view: {}", next.name());
     }
     // A replay sends no command (`docs/07`, The match): the mark tools,
     // deploy and resign are not offered.

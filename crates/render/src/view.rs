@@ -21,6 +21,7 @@ use crate::palette::{
     body_half, tint,
 };
 use crate::power::{self, WireLook};
+use crate::views::{self, Shown, Tint};
 use crate::waste;
 use crate::water::{self, PipeLook};
 use bevy::prelude::*;
@@ -245,6 +246,13 @@ pub struct Entities {
     pub joins_seen: Vec<(sim::TeamId, TilePos, TilePos)>,
     pub lines_tick: Option<(u64, u64, u64)>,
     pub lines: Vec<Entity>,
+    /// The tints of the view in use (Q70; [`sync_tints`]): each tinted
+    /// tile's, as it was last drawn, and its entity; the stamp of the
+    /// map and the view they were worked out for; and the ends of the
+    /// view's ramp on this map, which the key beside the map gives.
+    pub tints: HashMap<TilePos, (TintSeen, Entity)>,
+    pub tints_seen: Option<((u64, u64, u64), Shown)>,
+    pub view_ends: Option<(u64, u64)>,
 }
 
 impl Entities {
@@ -837,6 +845,139 @@ pub fn sync_tiles(
     }
 }
 
+/// How far over a tile's upper face a view's tint lies (Q70): clear of
+/// the top of the paint on it, and under a wire, a pipe, every plan and
+/// the hover and selection markers, which are drawn over a view as over
+/// the plain map. And how far over the water sheet's middle on a wet
+/// tile, where the sheet is the upper face.
+const TINT_LIFT: f32 = 2.0 * MARK_HALF + 0.008;
+const TINT_OVER_SHEET: f32 = 0.014;
+
+/// A tile's tint as it was last drawn: of which view, in which step and
+/// whether dimmed, and where — how high, and tipped to which slope of
+/// the water it lies on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TintSeen {
+    pub view: usize,
+    pub tint: Tint,
+    pub y: f32,
+    pub slope: (i32, i32),
+}
+
+/// Where a view's tint lies on a tile: over the water sheet where the
+/// tile is wet, tipped as the sheet is, and over the ground and its
+/// paint where it is not.
+fn tint_place(look: &TileLook, water_parts: u32) -> (f32, (i32, i32)) {
+    if look.wet && look.terrain == Terrain::Ground {
+        let depth = look.water as f32 / water_parts.max(1) as f32 * LEVEL_RISE;
+        (surface_of(look) + depth + TINT_OVER_SHEET, look.slope)
+    } else {
+        (surface_of(look) + TINT_LIFT, (0, 0))
+    }
+}
+
+/// How the water sheet on a tile is tipped to its slope, and stretched
+/// to still cover the tile: up to the east about Z, and up to the north,
+/// which is -Z, about X. `slope` is in parts of water a tile.
+fn sheet_tilt(slope: (i32, i32), water_parts: u32) -> (Quat, Vec3) {
+    let rise = |parts: i32| parts as f32 / water_parts.max(1) as f32 * LEVEL_RISE;
+    let (east, north) = (rise(slope.0).atan(), rise(slope.1).atan());
+    (
+        Quat::from_rotation_z(east) * Quat::from_rotation_x(north),
+        Vec3::new(1.0 / east.cos(), 1.0, 1.0 / north.cos()),
+    )
+}
+
+/// The tint of the view in use (`docs/07`, Views; Q70): over each tile
+/// the team knows that holds any of what the view shows, a see-through
+/// quad in the step of the view's ramp its amount falls in
+/// ([`views::read`]), dimmed on a remembered tile. Rebuilt for the tiles
+/// whose tint changed when the map does, or the view. The quads follow
+/// the see-through mesh rule ([`Tint::quad`]); they lie over the ground,
+/// its paint and its water, and under everything else, which is drawn
+/// as on the plain map.
+pub fn sync_tints(
+    mut commands: Commands,
+    driver: NonSend<DriverResource>,
+    state: Res<ViewState>,
+    frame: Res<Frame>,
+    tuning: Res<Tuning>,
+    mut palette: ResMut<Palette>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut ents: ResMut<Entities>,
+) {
+    let seen = (driver.0.drawn_stamp(), state.view);
+    if ents.tints_seen == Some(seen) {
+        return;
+    }
+    let ents = &mut *ents;
+    ents.tints_seen = Some(seen);
+    let snap = driver.0.drawn();
+    let player = driver.0.player;
+    let reading = state
+        .view
+        .view()
+        .zip(state.view.index())
+        .and_then(|(view, index)| {
+            let team = snap.teams.iter().find(|t| t.id == player)?;
+            let tiles = team.tiles.iter().map(|(p, mem)| (*p, mem));
+            Some((index, views::read(view, tiles, &tuning)))
+        });
+    ents.view_ends = reading.as_ref().map(|(_, r)| r.ends);
+    let mut want: HashMap<TilePos, TintSeen> = HashMap::new();
+    if let Some((view, reading)) = reading {
+        for (p, tint) in reading.tints {
+            let Some(tile) = ents.tiles.get(&p) else {
+                continue;
+            };
+            let (y, slope) = tint_place(&tile.look, tuning.parts);
+            want.insert(
+                p,
+                TintSeen {
+                    view,
+                    tint,
+                    y,
+                    slope,
+                },
+            );
+        }
+    }
+    // What is drawn as it should be stays; the rest goes, and what is
+    // left of `want` is drawn afresh.
+    ents.tints.retain(|p, (seen, entity)| {
+        if want.get(p) == Some(&*seen) {
+            want.remove(p);
+            true
+        } else {
+            commands.entity(*entity).despawn();
+            false
+        }
+    });
+    for (p, seen) in want {
+        let Some((mesh, live)) = palette.tint(seen.view, seen.tint) else {
+            continue;
+        };
+        let material = if seen.tint.remembered {
+            palette.dim(&mut materials, &live)
+        } else {
+            live
+        };
+        let (turn, stretch) = sheet_tilt(seen.slope, tuning.parts);
+        let entity = commands
+            .spawn((
+                DespawnOnEnter(Screen::Start),
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::from_translation(frame.tile_xyz(p, seen.y))
+                    .with_rotation(turn)
+                    .with_scale(stretch),
+                bevy::light::NotShadowCaster,
+            ))
+            .id();
+        ents.tints.insert(p, (seen, entity));
+    }
+}
+
 /// A tile's plans as a translucent version of their effect — the paint's
 /// color, the overlay's marker, the building — and a plan to clear a slot
 /// as that slot hatched (Q37). The overlay's label is painted over the map
@@ -1332,10 +1473,9 @@ fn spawn_tile(
         let (sheet_mesh, live) = palette.sheet(look.murk);
         let sheet = mat(palette, live);
         // Tipped to the water's slope, so that a stream reads as one
-        // surface and not a stair: up to the east about Z, up to the
-        // north, which is -Z, about X; stretched to still cover the tile.
-        let rise = |parts: i32| parts as f32 / water_parts.max(1) as f32 * LEVEL_RISE;
-        let (east, north) = (rise(look.slope.0).atan(), rise(look.slope.1).atan());
+        // surface and not a stair, and stretched to still cover the
+        // tile ([`sheet_tilt`]).
+        let (turn, stretch) = sheet_tilt(look.slope, water_parts);
         out.push(
             commands
                 .spawn((
@@ -1343,8 +1483,8 @@ fn spawn_tile(
                     Mesh3d(sheet_mesh),
                     MeshMaterial3d(sheet),
                     Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF + depth))
-                        .with_rotation(Quat::from_rotation_z(east) * Quat::from_rotation_x(north))
-                        .with_scale(Vec3::new(1.0 / east.cos(), 1.0, 1.0 / north.cos())),
+                        .with_rotation(turn)
+                        .with_scale(stretch),
                 ))
                 .id(),
         );
@@ -3631,5 +3771,58 @@ mod tests {
         let damp = vec![((0, 0), ground(4, 5)), ((1, 0), ground(4, 90))];
         assert_eq!(look(&damp).slope, (0, 0));
         assert!(!look(&damp).wet);
+    }
+
+    /// A view's tint (Q70) lies over the ground and the paint on it and
+    /// under what is drawn over a view as over the plain map; on a wet
+    /// tile it lies on the water, tipped as the sheet is.
+    #[test]
+    fn a_tint_lies_over_paint_and_water_and_under_wires_and_plans() {
+        // Paint is a slab [`MARK_HALF`] thick about a middle 0.005 over
+        // that: the tint clears its top, and is under a wire, a pipe and
+        // the plans and markers, the lowest of which is a paint plan's
+        // square, its middle 0.025 over [`MARK_HALF`].
+        let paint_top = 2.0 * MARK_HALF + 0.005;
+        assert!(TINT_LIFT > paint_top);
+        for over in [WIRE_LIFT, PIPE_LIFT, MARK_HALF + 0.025] {
+            assert!(TINT_LIFT < over, "{over}");
+        }
+        // Dry ground, and damp: on the tile's face, level.
+        let dry = look(&[((0, 0), ground(4, 0))]);
+        assert_eq!(
+            tint_place(&dry, 100),
+            (surface_of(&dry) + TINT_LIFT, (0, 0))
+        );
+        let damp = look(&[((0, 0), ground(4, 5))]);
+        assert_eq!(tint_place(&damp, 100).0, surface_of(&damp) + TINT_LIFT);
+        // A wet tile: over the sheet at the water's surface, however
+        // deep it stands, and tipped to its slope.
+        let stream = look(&[
+            ((0, 0), ground(4, 50)),
+            ((1, 0), ground(4, 70)),
+            ((-1, 0), ground(4, 40)),
+        ]);
+        let (y, slope) = tint_place(&stream, 100);
+        let sheet = surface_of(&stream) + 0.5 * LEVEL_RISE;
+        assert!((y - sheet - TINT_OVER_SHEET).abs() < 1e-6);
+        assert_eq!(slope, stream.slope);
+        assert_ne!(slope, (0, 0));
+        // The sheet is 0.012 thick: the tint clears it, and at the
+        // shallowest a sheet lies it is still over the paint.
+        const { assert!(TINT_OVER_SHEET > 0.006) };
+        let shallow = look(&[((0, 0), ground(4, 10))]);
+        assert!(shallow.wet);
+        assert!(tint_place(&shallow, 100).0 > surface_of(&shallow) + TINT_LIFT);
+        // Rock: on the block's summit.
+        let mut rock = ground(2, 0);
+        rock.terrain = Terrain::Rock;
+        let rock = look(&[((0, 0), rock)]);
+        assert_eq!(tint_place(&rock, 100).0, surface_of(&rock) + TINT_LIFT);
+        // A level sheet is neither turned nor stretched, and a sloping
+        // one is stretched to still cover its tile.
+        let (turn, stretch) = sheet_tilt((0, 0), 100);
+        assert_eq!((turn, stretch), (Quat::IDENTITY, Vec3::ONE));
+        let (turn, stretch) = sheet_tilt((40, 0), 100);
+        assert!(turn != Quat::IDENTITY && stretch.x > 1.0 && stretch.z == 1.0);
     }
 }

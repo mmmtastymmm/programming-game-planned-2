@@ -39,6 +39,11 @@ impl Placement {
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Layout {
+    /// The view of the map in use (`docs/07`, Views; Q70), by its name:
+    /// kept with the layout, and `plain` where there is none or no view
+    /// has the name. Before the tables, as a TOML file has it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub view: String,
     #[serde(default)]
     pub windows: BTreeMap<String, Placement>,
     /// The file windows' breakpoints (`docs/07`, Breakpoints), kept with
@@ -81,7 +86,7 @@ impl Layout {
 /// The width of the tools and the inspector, stacked at the right, and
 /// the tools window's height.
 const SIDE: f32 = 320.0;
-const TOOLS: f32 = 462.0;
+const TOOLS: f32 = 506.0;
 
 /// Where a window goes when the layout does not say: the deployments
 /// cascade from the top left, the tools and the inspector stack at the
@@ -93,9 +98,10 @@ pub fn default_placement(name: &str, index: usize, screen: egui::Rect, open: boo
         // no longer shrinks to its content), so this is its real height.
         "inspector" => (SIDE, 260.0, true),
         // The strip's six rows, the building row's fourteen entries
-        // wrapped into five lines (Q67, Q69), and the help under them:
-        // the height the window grows to at this width, so that the
-        // inspector under it starts clear.
+        // wrapped into five lines (Q67, Q69), the views' row wrapped
+        // into two (Q70), and the help under them: the height the
+        // window grows to at this width, so that the inspector under it
+        // starts clear.
         "tools" => (SIDE, TOOLS, true),
         // Short of the tools and the inspector, which now reach down
         // beside it.
@@ -139,10 +145,18 @@ mod tests {
             open: true,
         });
         l.breakpoints.insert("robots/red.py".into(), vec![3, 9]);
+        l.view = "water".into();
         l.save(&path).unwrap();
         let back = Layout::load(Some(&path));
         assert_eq!(back.windows["red"], l.windows["red"]);
         assert_eq!(back.breakpoints, l.breakpoints);
+        assert_eq!(back.view, "water", "the view in use is kept with it");
+        // A layout saved before there were views has none, which is
+        // plain; and the plain map writes no line.
+        l.view.clear();
+        l.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("view"));
+        assert_eq!(Layout::load(Some(&path)).view, "");
         std::fs::write(&path, "not = [toml").unwrap();
         assert!(Layout::load(Some(&path)).windows.is_empty());
         assert!(
