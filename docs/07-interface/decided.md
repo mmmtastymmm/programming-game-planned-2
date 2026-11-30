@@ -87,6 +87,19 @@
   machine carries a mark over it, beside the power mark's place. The
   inspector gives the hovered tile's height and water, a spring's or a
   sink's rate, and a selected machine's `flooded`.
+- **The map has views, and smog is one (Q70, amending Q37).** A
+  **view** tints every tile the team knows by one thing about it, on a
+  ramp from none to most with a key beside the map: `smog`, `water`,
+  `dirt`, `waste` and `height` to begin with, and `plain`, which tints
+  nothing and is where a match starts. `V` steps through them and the
+  tools window lists them; machines, marks and plans are drawn over a
+  view as over the plain map, a remembered tile shows what the team
+  last saw, and a tile it has never seen shows nothing. A view is the
+  renderer's alone: it changes nothing in the match and sends no
+  command. Apart from its view, smog thick enough to harm a bot shows
+  on the plain map as a haze over its tile, and the inspector gives the
+  hovered tile's smog and a selected building's `burning`. They are
+  called views because *overlay* is already a mark (Q10).
 - **Waste shows on the map (Q69).** Waste on the ground is drawn as a
   heap that grows with its amount, and dirty water takes a murk that
   deepens with its dirt. A landfill, a composter, an incinerator and a

@@ -38,3 +38,4 @@ writable except through an action.
 | `clogged` | `bool` | whether the building last had waste to put in its store and no room for all of it — what it would make, or the dirt of water it would use or pass — and so is stopped (`10`, Q69); absent on a bot |
 | `fouled` | `bool` | whether the last network step met the building's need with dirty water (`10`); absent on a bot |
 | `dirt` | `num` | the dirt in the water its tank holds, in units of waste (`10`); zero where it has no tank |
+| `burning` | `bool` | whether the building burned waste in the last power step (`10`, `11`, Q70); `False` on a model that burns none; absent on a bot |

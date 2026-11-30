@@ -112,3 +112,32 @@ elsewhere is refused with the reason and a stroke marks the rest and says
 how many it skipped. Only the player's team's plans are drawn, since plans
 are private (`03`), and the snapshot carries that team's plan values per
 tile for it: a read, in no hash.
+
+## Views
+
+A **view** (Q70) is a way of looking at the map that shows one thing
+about every tile at once. The tools window lists them and `V` steps
+through them in this order, starting from `plain`:
+
+| View | Tints a tile by | From |
+|---|---|---|
+| `plain` | nothing | — |
+| `smog` | its `smog`, with the level that harms a bot marked on the key | `11` |
+| `water` | how deep its water stands | `09` |
+| `dirt` | the dirt in its water against the water it holds | `10` |
+| `waste` | the waste lying on it | `10` |
+| `height` | its height | `03` |
+
+A view lays a tint over each tile the team knows, on one ramp from the
+least to the most, and shows a key beside the map with the ramp and the
+amounts at its ends; a tile holding none of the thing is left untinted,
+so that what there is stands out. It reads the team's own memory, so a
+remembered tile shows what the team last saw there, dimmed as a
+remembered tile is, and a tile never seen shows nothing. Machines, their
+marks, plans and the armed tool's ghost are drawn over a view exactly as
+over the plain map, and every tool works in every view. The view in use
+is the renderer's own state, kept with the layout: it is no part of the
+match, sends no command, and a replay and a fork have it too.
+
+A new thing a tile holds joins this table as a view, by a new question
+number only if it changes a rule above.

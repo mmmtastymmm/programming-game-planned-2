@@ -212,7 +212,7 @@ loop:
    adjacent enemy bots (Q30; `08`), what every machine the last water
    step left flooded loses and what a bot that fell this tick loses
    (Q65; `09`, `03`), what a bot standing on waste loses and what a
-   building the last network step left fouled loses (Q69; `10`) — `dying` and `death` are raised where Q24 says, and
+   building the last network step left fouled loses (Q69; `10`), what a bot standing in smog thick enough to harm loses (Q70; `11`) — `dying` and `death` are raised where Q24 says, and
    `death` epilogues remove machines; a printer left at or below zero health
    loses its print in progress (`02`, Printing). Every machine whose `death`
    epilogue ran this tick — here, or earlier in its own step-2 slice — is
@@ -225,7 +225,7 @@ loop:
    closed, in team order.
 6. **Power and printing**: in team order, every team's grids are traced
    and served, oldest building first, which sets each building's
-   `powered` and `grid` until the next tick's step 6; every bot's solar is
+   `powered` and `grid` until the next tick's step 6, and `burning` for a building that burns waste (Q69, Q70); every bot's solar is
    added and its flat bots that have the charge wake (Q63); its printers
    that are ready, powered, watered (Q67; `09`), not clogged (Q69; `10`) and above zero health begin
    prints by turns until its bots and prints in progress reach its cap
@@ -241,8 +241,10 @@ loop:
    building's `watered` and `network` until the next (Q67; `09`); then
    the water step: springs run, water flows in its passes, sinks run and thin
    water dries, which sets each machine's `flooded` and darkens a
-   flooded building until the next (Q65, Q66; `09`). The match is built with its water as the
-   map gives it and nothing flooded.
+   flooded building until the next (Q65, Q66; `09`); then the smog step:
+   buildings that worked add their smog, smog spreads to the tiles
+   beside it and every tile's thins (Q70; `11`). The match is built with its water as the
+   map gives it, nothing flooded and no smog.
 8. **The vision pass**: each team's visible tiles are computed, from every
    machine of the team but a dark, a dry or a clogged building (`08`, `09`, `10`), by line of sight over
    the ground's heights (Q65; `03`), and their snapshots refreshed (Q21).
@@ -306,7 +308,7 @@ value with no reference into the sim:
 |---|---|
 | `tick` | the tick just completed, and the speed in force — the driver's number, carried for the renderer, not the sim's |
 | `machines` | every machine's attribute record (`02`), the version of the bundle its program runs, which a deploy since may have left behind (Q11), plus its diagnostic log entries from this tick, and, for a bot in a move or a bonk, where it is headed and how many ticks the whole of it takes, which the renderer draws it by and nothing else reads (Q65) |
-| `tiles`, per team | every tile's record as that team sees it: state, terrain, height, water, spring and sink (Q65), waste and dirt (Q69), deposit, paint, overlay, wires, pipes (Q67), building, plans, `seen_at` (`03`), and, where the team's own wire or pipe lies, whether that tile is part of a grid (Q62; `08`) or a network (Q67; `09`) |
+| `tiles`, per team | every tile's record as that team sees it: state, terrain, height, water, spring and sink (Q65), waste and dirt (Q69), smog (Q70), deposit, paint, overlay, wires, pipes (Q67), building, plans, `seen_at` (`03`), and, where the team's own wire or pipe lies, whether that tile is part of a grid (Q62; `08`) or a network (Q67; `09`) |
 | `sounds` | every sound emitted this tick, with its cause, position, loudness and tick |
 | `faults` | every machine's fault record (`01`) |
 | `teams` | each team's deployments, their bundles' versions, its cap, its bot count, and the figures of each of its grids as its last power step kept them (Q62; `08`) and of each of its water networks as its last network step did (Q67; `09`) |
@@ -324,7 +326,7 @@ The hash is FNV-1a 64-bit over a canonical encoding of the world after step
 deployments, the version of each bundle, its cap, its print turn (Q42), its
 grids' figures in label order (Q62) and its water networks' (Q67), its plans by tile in row-then-column order,
 its memory table by tile; every tile in row-then-column order — terrain,
-height and water (Q65), its waste and its dirt (Q69), deposit, paint, overlay, its wires' teams in order
+height and water (Q65), its waste and its dirt (Q69), its smog (Q70), deposit, paint, overlay, its wires' teams in order
 (Q62) and its pipes' (Q67); the ground water (Q65; `09`); the next entity
 id; every machine in ascending entity id — every attribute, whether it is
 `dying`, whether a bot is armed for `low_power` (Q62), its action in progress and `progress`, a site's construction ticks

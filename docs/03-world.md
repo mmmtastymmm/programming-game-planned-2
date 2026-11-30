@@ -82,6 +82,7 @@ Every tile holds exactly:
 | `pipes` | the set of teams with a pipe on the tile, as `wires` is of wires; a pipe joins that team's water network (Q67, `09`) |
 | `waste` | the waste lying on it, a `num`, zero or more, on `ground` only; put there by a bot's `dump` or a building's spill, taken up by `pick`, and dissolved by water (Q69, `10`) |
 | `dirt` | the dirt in the water standing on it, in grains, zero where there is no water; it moves with the water and breaks down (Q69, `10`) |
+| `smog` | the smog on it, a whole number, zero or more, on every tile whatever its terrain; made by buildings, spreading to the tiles beside it and thinning each tick (Q70, `11`) |
 | `plans` | **per team**, six plans — paint, overlay, building, wire (Q62), ground (Q65), pipe (Q67) — each `None` or a value (a color, a label, a model, `True` for a wire or a pipe, a height for the ground; or a plan to clear, which the ground plan has none of); placed and withdrawn by the player through `Mark` and `Unmark` (Q10, Q27) — paint, overlay, wire and pipe only on ground the team has seen (Q49, Q62, Q67) — read by that team's programs only, realised only by a bot's action, which consumes the plan; never sensed or remembered |
 | the machine on it | at most one (`02`, Occupancy); not a field of the tile, but of the machine |
 

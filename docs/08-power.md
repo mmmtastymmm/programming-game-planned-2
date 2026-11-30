@@ -211,7 +211,8 @@ In step 6 of the tick (`06`), for each team in order:
       lacks is its **shortfall**. A building whose model has a
       `burn_rate` — the incinerator (Q69; `10`) — generates only in a
       tick in which its store holds that much waste, which it burns
-      here; otherwise its generation this tick is nothing.
+      here; otherwise its generation this tick is nothing. Its `burning`
+      attribute says which, until the next power step (Q70; `11`).
    2. *The shortfalls.* A building with no shortfall is **powered**. Each
       other, in turn: if the pool plus the charge in every battery on the
       grid covers its shortfall, the shortfall is paid — from the pool
