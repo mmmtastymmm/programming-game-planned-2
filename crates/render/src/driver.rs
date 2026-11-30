@@ -330,7 +330,37 @@ impl Driver {
         let map_name = map.name.clone();
         let bounds = map.bounds();
         let speed = map.speed;
-        let sim = Sim::new(map);
+        // SPIKE: `RENDER_SHOWROOM=1` stands one of every building beside
+        // the player's start, by fiat, to look at the art. Never merged:
+        // nothing but commands may reach a match's sim.
+        let showroom = std::env::var("RENDER_SHOWROOM")
+            .ok()
+            .and_then(|_| map.teams.get(player.0 as usize)?.first().copied());
+        #[allow(unused_mut)]
+        let mut sim = Sim::new(map);
+        if let Some(start) = showroom {
+            use sim::world::Model;
+            let row = [
+                Model::Depot,
+                Model::Solar,
+                Model::Charger,
+                Model::Pylon,
+                Model::Pump,
+                Model::Tank,
+                Model::Spout,
+                Model::Aqueduct,
+                Model::Landfill,
+                Model::Composter,
+                Model::Incinerator,
+                Model::Purifier,
+                Model::Site,
+            ];
+            for (i, model) in row.into_iter().enumerate() {
+                let (col, line) = ((i % 5) as i32, (i / 5) as i32);
+                let at = sim::TilePos::new(start.x - 4 + col * 2, start.y - 2 - line * 2);
+                sim.world.place(model, player, at, None);
+            }
+        }
         for c in &scripted {
             sim.validate(c)?;
             log.push(c.clone());

@@ -275,6 +275,7 @@ pub fn run(setup: Setup, autostart: bool) {
     }))
     .insert_resource(view::Tuning::load())
     .insert_resource(view::Entities::default())
+    .insert_resource(crate::kit::Fits::default())
     .insert_resource(crate::outlines::TeamColors::default())
     .insert_resource(LmbGesture::default())
     .insert_non_send(StartScreen::new(setup, autostart))
@@ -290,6 +291,7 @@ pub fn run(setup: Setup, autostart: bool) {
         (
             drive.run_if(in_match.clone()),
             screens::check_end.run_if(in_match.clone()),
+            crate::kit::fit_models,
             view::sync_tiles,
             view::sync_tints,
             view::sync_machines,

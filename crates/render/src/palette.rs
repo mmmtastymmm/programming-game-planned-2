@@ -1030,6 +1030,8 @@ pub struct Palette {
     pub pump_drum: Handle<Mesh>,
     pub pump_riser: Handle<Mesh>,
     pub tank_drum: Handle<Mesh>,
+    /// SPIKE: each kit's color map as a material (`crate::kit`).
+    pub kit_mats: HashMap<&'static str, Handle<StandardMaterial>>,
     pub tank_rim: Handle<Mesh>,
     pub tank_sleeve: Handle<Mesh>,
     pub spout_post: Handle<Mesh>,
@@ -1381,6 +1383,13 @@ impl Palette {
             )),
             pump_riser: meshes.add(Cylinder::new(0.11, 0.22)),
             tank_drum: meshes.add(Cylinder::new(TANK_RADIUS, 2.0 * TANK_HALF)),
+            kit_mats: crate::kit::KITS
+                .into_iter()
+                .map(|kit| {
+                    let map = assets.load(format!("models/kenney/{kit}/Textures/colormap.png"));
+                    (kit, tex(materials, map, 0.75))
+                })
+                .collect(),
             tank_rim: meshes.add(Cylinder::new(TANK_RADIUS + 0.035, TANK_RIM)),
             // A unit high, scaled to the fill; just proud of the drum.
             tank_sleeve: meshes.add(Cylinder::new(TANK_RADIUS + 0.012, 1.0)),

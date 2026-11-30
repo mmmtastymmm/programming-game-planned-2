@@ -418,7 +418,7 @@ pub fn num_f32(n: lang::Num) -> f32 {
 }
 
 /// How high a model's body centre sits above its tile's top.
-fn body_lift(model: Model) -> f32 {
+pub(crate) fn body_lift(model: Model) -> f32 {
     match model {
         Model::Bot => BOT_HALF,
         Model::Printer => 0.25,
@@ -1529,6 +1529,20 @@ fn spawn_tile(
     };
     let material = mat(palette, live);
     let lie = look.lie;
+    if look.terrain == Terrain::Rock {
+        // SPIKE: the kit's rocks stand on ground, where a block covered it.
+        let under = mat(palette, palette.ground_mat.clone());
+        out.push(
+            commands
+                .spawn((
+                    DespawnOnEnter(Screen::Start),
+                    Mesh3d(palette.tile_slab.clone()),
+                    MeshMaterial3d(under),
+                    Transform::from_translation(frame.tile_xyz(p, ground)),
+                ))
+                .id(),
+        );
+    }
     if lie.is_flat() {
         out.push(
             commands
@@ -2250,7 +2264,9 @@ fn spawn_machine(
         Model::Purifier => palette.purifier_drum.clone(),
         Model::Site => palette.site_cube.clone(),
     };
-    let live_mat = body_mat(palette, interface, colors, materials, player, m);
+    // SPIKE: every body in its kit's color map (`crate::kit`).
+    let _ = body_mat(palette, interface, colors, materials, player, m);
+    let live_mat = palette.kit_mats[crate::kit::of(model).kit].clone();
     let TeamMats {
         outline: outline_mat,
         glass: glass_mat,
@@ -2300,7 +2316,33 @@ fn spawn_machine(
             },
         ))
         .with_children(|parent| {
+            // SPIKE: a kit's model has its own detail; it keeps a lamp
+            // in its team's color on its top, and a tank its fill.
+            let kit_top = crate::kit::top(model);
+            if !matches!(model, Model::Bot | Model::Site) {
+                spawn_lamp(
+                    parent,
+                    palette,
+                    &lamp_mat,
+                    Vec3::new(0.0, kit_top + 0.06, 0.0),
+                );
+            }
+            if model == Model::Tank {
+                tank_fill = Some(
+                    parent
+                        .spawn((
+                            TankFill,
+                            Mesh3d(palette.tank_sleeve.clone()),
+                            MeshMaterial3d(palette.pipe_mat.clone()),
+                            Transform::from_xyz(0.0, TANK_FILL_MID - TANK_FILL_HALF, 0.0)
+                                .with_scale(Vec3::new(1.0, 0.004, 1.0)),
+                        ))
+                        .id(),
+                );
+            }
+            #[allow(unreachable_code, unreachable_patterns)]
             match model {
+                _ if true => {}
                 Model::Bot => {
                     // The lens on the -Z face; cylinders are Y-up, so tip
                     // them along Z.
@@ -3591,14 +3633,15 @@ pub fn animate(
     }
     *clock = 0.0;
     *frame = (*frame + 1) % 3;
-    for ground in [&palette.ground_mat, &palette.damp_mat] {
+    // SPIKE: the ground is flat color, and does not sway.
+    for ground in [&palette.ground_mat, &palette.damp_mat].into_iter().take(0) {
         if let Some(mut m) = materials.get_mut(ground) {
             m.base_color_texture = Some(palette.ground_frames[*frame].clone());
         }
     }
     for (mats, frames) in [
         (&palette.water_mats, &palette.water_frames),
-        (&palette.ore_mats, &palette.ore_frames),
+        // SPIKE: ore is flat color, and does not glint.
     ] {
         for (mask, mat) in mats.iter().enumerate() {
             if let Some(mut m) = materials.get_mut(mat) {

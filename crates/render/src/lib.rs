@@ -43,6 +43,7 @@ pub mod driver;
 pub mod editor;
 pub mod hover;
 pub mod input;
+pub mod kit;
 pub mod launch;
 pub mod layout;
 pub mod lie;
