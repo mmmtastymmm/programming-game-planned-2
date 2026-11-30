@@ -2,9 +2,9 @@
 #
 #   1. Waste. A printer makes waste as it prints, and stops when it is full
 #      of it. A bot or two take the waste out of a building that is half
-#      full and carry it to a landfill, a composter or an incinerator of
-#      the team's; with none of those, they dump it on open ground away
-#      from the base.
+#      full and carry it to a landfill or a composter of the team's, or to
+#      an incinerator when neither has room; with none of those, they
+#      dump it on open ground away from the base.
 #   2. Build. Carry ore to the team's building plans and unfinished sites,
 #      place the site once beside a plan, and take down a building under a
 #      plan to clear it.
@@ -30,6 +30,12 @@
 # it digs the ground beside it to drain its tile, or dams the stream with
 # earth it carries (escape_step, in lib/nav.py).
 #
+# A burning incinerator stands in smog, and a bot in smog thick enough
+# loses health every tick. lib/nav.py keeps a bot's steps out of it, as it
+# keeps them off waste lying on the ground; and a bot that finds itself in
+# it steps out before it looks for work (clear_step), because looking
+# takes many ticks.
+#
 # Place plans with the mark tools in the game (B, P, O, C, G) and the bots act
 # on them. The jobs are in lib/jobs.py, built from the rest of lib/:
 #
@@ -43,13 +49,15 @@
 
 from jobs import low, recharge_step, build_step, wire_step, ground_step, mark_step
 from jobs import pipe_step, patrol_step, waste_step
-from nav import escape_step
+from nav import escape_step, clear_step
 
 # Each bot sets off in a different direction, so they spread out.
 leg = me().id % 4
 steps = 0
 while True:
     if escape_step():
+        continue
+    if clear_step():
         continue
     if low() and recharge_step(True):
         continue

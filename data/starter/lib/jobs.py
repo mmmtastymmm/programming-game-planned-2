@@ -5,6 +5,8 @@ build, a paint or a wire) and returns True, or returns False at once when
 its job has nothing to do, so a bot can try them in order:
 
     while True:
+        if clear_step():
+            continue
         if low() and recharge_step(True):
             continue
         if waste_step():
@@ -31,9 +33,16 @@ that did not make it.
 A printer makes waste as it prints, and one whose store is full of it is
 clogged: it stops, and prints nothing more until a bot has taken some out.
 waste_step keeps that from happening, so it comes before the building.
+
+A burning incinerator stands in smog, and a bot that stands in smog thick
+enough loses health every tick (docs/11). So the bots take waste to a
+landfill or a composter while one has room (CHOICES), feed an incinerator
+from two tiles off (feed), and pick and drop from a spot in clean air when
+there is one (reach); and nav.clear_step takes a bot out of smog before it
+looks for work, since the looking is what takes the time.
 """
 
-from geo import DIRS, at, same, step, adjacent, neighbors, dist2
+from geo import DIRS, at, same, step, adjacent, neighbors, dist2, direction_to
 from sense import known, passable, has_building, buildable, nearest, machines
 from sense import ore_sources, charge_sources, earth_sources
 from act import try_move, try_move_to, try_pick, try_drop, try_build, try_deconstruct
@@ -44,7 +53,7 @@ from act import try_pipe, try_unpipe
 from act import try_dig, try_fill, try_mine
 from nav import approach, go_to
 from share import rank
-from nav import march
+from nav import march, try_step, smoggy, clear_step, forget
 
 # Ore a bot carries at most (data/machines.toml).
 CAPACITY: int = 10
@@ -77,6 +86,15 @@ WASTE_ROOM: dict[str, int] = {
     "incinerator": 40,
 }
 KEEPERS: list[str] = ["landfill", "composter", "incinerator"]
+# Where a load of waste goes, the first choice first: it goes to a keeper
+# in a later row only when none in an earlier row has room. A landfill
+# and a composter make no smog. An incinerator burns its waste into
+# power, and into smog (docs/11), which hurts a bot that stands in it.
+# To burn for the power, put the incinerator's row first.
+CHOICES: list[list[str]] = [["landfill", "composter"], ["incinerator"]]
+# The keepers that make smog while they work (data/machines.toml,
+# smog_rate).
+SMOKY: list[str] = ["incinerator"]
 # The share of its store at which a building is emptied. A full store
 # stops the building, so this is well short of full: a printer at half
 # has 250 ticks of printing left in it.
@@ -106,9 +124,10 @@ tip: dict = {"at": None, "barred": []}
 def waste_step() -> bool:
     """One step of hauling waste; False when this bot has none to haul.
 
-    A bot carrying waste takes it to the nearest of the team's landfills,
-    composters and incinerators with room for it (unload_step), or with
-    none of those dumps it on the ground away from the base (dump_step).
+    A bot carrying waste takes it to the nearest of the team's landfills
+    and composters with room for it, or to an incinerator if only that
+    has room (unload_step, CHOICES), or with none of those dumps it on
+    the ground away from the base (dump_step).
     Otherwise it looks for a building of the team's to empty: one that
     makes waste and holds HAUL_AT of what its store has room for, the
     fullest first. HAULERS bots go to each, the nearest ones (waste_job);
@@ -138,7 +157,7 @@ def waste_step() -> bool:
     ]
     if not spots:
         return False
-    if stand_on(spots, bot, seen) and not try_pick("waste"):
+    if reach(spots, bot, seen) and not try_pick("waste"):
         wait(1)
     return True
 
@@ -252,39 +271,152 @@ def stand_on(spots: list[tuple[int, int]], bot: Machine, seen: list[Machine]) ->
     return False
 
 
+def reach(spots: list[tuple[int, int]], bot: Machine, seen: list[Machine]) -> bool:
+    """True once the bot stands on one of spots, ready to pick or drop;
+    until then it walks toward one, a stride at most, and this is False.
+
+    A bot in smog of nav.SMOG_HARM or more loses health every tick, so
+    it stands on a spot in clean air if there is one (stand_on). With
+    every spot in such smog it goes to one all the same, and this is
+    True as it arrives, not when it is next called: the bot's program
+    takes it out of smog before it looks for work (nav.clear_step), so
+    a bot that did not act on arriving would never act.
+    """
+    clean = [q for q in spots if not smoggy(q)]
+    if clean:
+        return stand_on(clean, bot, seen)
+    return stand_on(spots, bot, seen) or at(me().pos) in spots
+
+
 def unload_step(bot: Machine, seen: list[Machine]) -> bool:
     """One step of taking the waste the bot carries where it goes; always
     True.
 
-    It goes to the nearest of the team's landfills, composters and
-    incinerators with room for the whole load, or failing that the
-    nearest with any room, and is dropped from a tile where the drop
-    goes into one of them (drops_into). With none, it is dumped on the
-    ground (dump_step).
+    It goes to the nearest of the team's keepers with room for the whole
+    load, or failing that the nearest with any room: a landfill or a
+    composter, and an incinerator only when none of those has room
+    (CHOICES). It is dropped from a tile where the drop goes into one of
+    the team's keepers (drops_into); a keeper that makes smog is fed
+    from a door (feed). With no keeper, the load is dumped on the ground
+    (dump_step).
     """
     team = bot.team
     load = bot.load["waste"]
     stores = [m for m in seen if m.model in WASTE_ROOM]
-    for whole in [True, False]:
-        # see() answers nearest first, so the first keeper that will do
-        # is the nearest.
-        for keeper in stores:
-            if keeper.team != team or keeper.model not in KEEPERS:
-                continue
-            room = WASTE_ROOM[keeper.model] - keeper.store["waste"]
-            if room <= 0 or (whole and room < load):
-                continue
-            spots = []
-            for q in neighbors(keeper.pos):
-                into = drops_into(q, stores)
-                if into is not None and into.team == team and into.model in KEEPERS:
-                    if passable(q[0], q[1]):
-                        spots.append(q)
-            if spots:
-                if stand_on(spots, bot, seen) and not try_drop("waste"):
-                    wait(1)
-                return True
+    for models in CHOICES:
+        for whole in [True, False]:
+            # see() answers nearest first, so the first keeper that will
+            # do is the nearest.
+            for keeper in stores:
+                if keeper.team != team or keeper.model not in models:
+                    continue
+                room = WASTE_ROOM[keeper.model] - keeper.store["waste"]
+                if room <= 0 or (whole and room < load):
+                    continue
+                spots = []
+                for q in neighbors(keeper.pos):
+                    into = drops_into(q, stores)
+                    if into is not None and into.team == team and into.model in KEEPERS:
+                        if passable(q[0], q[1]):
+                            spots.append(q)
+                if spots:
+                    if keeper.model in SMOKY:
+                        feed(keeper.pos, spots, bot)
+                    elif reach(spots, bot, seen) and not try_drop("waste"):
+                        wait(1)
+                    return True
     return dump_step()
+
+
+def feed(burner: tuple[int, int], spots: list[tuple[int, int]], bot: Machine) -> None:
+    """One step of dropping the bot's waste into the keeper on burner,
+    one that makes smog, from one of spots.
+
+    A burning incinerator stands in smog, thick enough on every tile
+    beside it to hurt a bot (nav.SMOG_HARM), and a bot's looking takes
+    many ticks. So the bot looks from a door: the tile straight out from
+    a spot, two from the keeper, where the air is clean. It walks to a
+    door, and called again there it steps in, drops and steps straight
+    back out, three ticks in the smog. It goes by a door when the keeper
+    is cold as well: one that is fed burns, and the tiles beside it are
+    thick with smog a few ticks later.
+
+    With no door in clean air it goes straight to a spot and drops as
+    it arrives.
+    """
+    here = at(bot.pos)
+    if here not in spots:
+        # Each door, and the spot it opens onto.
+        doors = {}
+        for spot in spots:
+            q = (2 * spot[0] - burner[0], 2 * spot[1] - burner[1])
+            # On the map, which an unknown tile this near a building of
+            # the team's is not.
+            if known(q[0], q[1]) and passable(q[0], q[1]) and not smoggy(q):
+                doors[q] = spot
+        if here in doors:
+            # In, if no bot is in the way.
+            spot = doors[here]
+            if not try_step(direction_to(here, spot), False, True):
+                wait(1)
+                return
+            if at(me().pos) != spot:
+                return
+        elif doors:
+            # A fresh look at who stands where: finding the keeper took a
+            # while.
+            seen = see()
+            stand_on(free_doors([q for q in doors], bot, seen), bot, seen)
+            return
+        elif not go_to(nearest(spots)):
+            return
+    if not try_drop("waste"):
+        wait(1)
+    elif not back_off(burner):
+        # A bot stands on the door: out by any other way.
+        clear_step()
+
+
+def free_doors(
+    doors: list[tuple[int, int]], bot: Machine, seen: list[Machine]
+) -> list[tuple[int, int]]:
+    """The doors this bot may make for: all of doors, less those another
+    bot of the team's carrying waste will take. `seen` is what see()
+    returned.
+
+    Two bots that set out for one door meet at it, and the one that
+    finds it taken is shouldered into the smog. So a door is left to
+    another carrier that is nearer it, or that has a lower id and no
+    door nearer; unless that leaves this bot none.
+    """
+    here = at(bot.pos)
+    mine = [q for q in doors]
+    for m in seen:
+        if m.team != bot.team or m.model != "bot" or m.id == bot.id:
+            continue
+        if m.load["waste"] <= 0:
+            continue
+        theirs = None
+        for q in doors:
+            d = dist2(q, m.pos)
+            if theirs is None or d < dist2(theirs, m.pos):
+                theirs = q
+            if d < dist2(q, here) and q in mine:
+                mine.remove(q)
+        if m.id < bot.id and theirs in mine:
+            mine.remove(theirs)
+    return mine if mine else doors
+
+
+def back_off(p: tuple[int, int]) -> bool:
+    """Step straight back from the building on p, which the bot stands
+    beside; True if it moved. A bot passing behind it is gone in a tick,
+    so it tries twice."""
+    d = direction_to(p, me().pos)
+    if try_step(d):
+        return True
+    wait(1)
+    return try_step(d)
 
 
 def dump_step() -> bool:
@@ -598,10 +730,10 @@ def recharge_step(search: bool = False) -> bool:
     until it returns False. It gives up rather than wait beside a building
     that has run low.
 
-    search: find a way round rock and water, as the other jobs do. Leave it
-    False in the low-power hook, which has a budget a route search could
-    use up: the bot then takes move_to's one greedy step and searches for
-    nothing.
+    search: find a way round rock and water, as the other jobs do, and
+    round smog. Leave it False in the low-power hook, which has a budget
+    a route search could use up: the bot then takes move_to's one greedy
+    step and searches for nothing.
     """
     m = me()
     if m.charge >= m.battery * FULL:
@@ -609,10 +741,16 @@ def recharge_step(search: bool = False) -> bool:
     target = nearest(charge_sources())
     if target is None:
         return False
+    if search:
+        # It recharges as it arrives: a bot whose only place beside the
+        # building is in smog acts before its program takes it out again
+        # (nav.clear_step).
+        near = approach(target)
+        if near:
+            return try_recharge()
+        return near is not None
     if adjacent(m.pos, target):
         return try_recharge()
-    if search:
-        return approach(target) is not None
     if not try_move_to(target[0], target[1]):
         wait(1)
     return True
@@ -670,17 +808,21 @@ def patrol_step(leg: int, steps: int) -> tuple[int, int]:
     many steps this leg has taken; returns both for the next call. The bot
     walks straight, a stride of steps at a time (nav.march), until the leg
     has taken LEG_STEPS steps or the tile ahead is not one it may step
-    onto: off the map, rock, a building, a cliff up or down, or water
-    deeper than it wades. Then it turns right and starts the next leg. It
-    never steps off a drop, and where another bot stands in its way it
-    steps round it. Walking to each edge in turn and turning rounds the
-    map, so the loop grows with the map and the patrol costs the same on
-    any: two tiles looked at for each step.
+    onto: off the map, rock, a building, a cliff up or down, water
+    deeper than it wades, waste, or smog that would harm it. Then it
+    turns right and starts the next leg. It never steps off a drop, and
+    where another bot stands in its way it steps round it. Walking to
+    each edge in turn and turning rounds the map, so the loop grows with
+    the map and the patrol costs the same on any: two tiles looked at
+    for each step.
 
     The steps of a stride follow one another without the bot's other jobs
     being looked for in between, which is what lets it reach its full
     pace and hold it; they are looked for again between strides.
     """
+    # A bot on patrol follows no route: one left over from a job would
+    # keep it where it stands in smog (nav.clear_step).
+    forget()
     if steps < LEG_STEPS:
         took = march(DIRS[leg])
         if took:

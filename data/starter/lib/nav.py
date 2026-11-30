@@ -42,6 +42,17 @@ take the bot onto, and if waste lies on it they step round it (skirt);
 a searched route (path) keeps off waste. With no way round, the bot
 crosses. One thing can still put a bot on waste: `move_to` steps aside
 when another bot stands where it was going, onto whatever is there.
+
+Smog is kept out of in the same way. A burning incinerator stands in a
+plume of it, and a bot on a tile whose smog has reached SMOG_HARM loses
+health every tick, as it does on waste: so a step, a patrol and a route
+treat such a tile as they treat one that holds waste, round it where
+there is a way and through it where there is none. Smog comes and goes
+with the burning, so a bot may find itself in it all the same, and a
+bot thinks for many ticks between one job and the next: clear_step
+takes it out to clean air, and the starter bot calls that before it
+looks for work. A search for a route is a long think too, and a bot
+steps out to thin air before it begins one.
 """
 
 from geo import DIRS, OFFSETS, at, same, neighbors
@@ -53,6 +64,14 @@ STEP: int = 1
 WADE: int = 1
 # Earth a bot carries at most (data/machines.toml).
 EARTH_ROOM: int = 4
+# The smog on a tile at which a bot standing there loses health
+# (data/world.toml, smog.harm).
+SMOG_HARM: int = 60
+# The smog a bot steps out of before it stands for long to search for a
+# route: half of what harms, since a plume grows while a bot thinks.
+THIN: int = 30
+# How far clear_step looks, in tiles, for clean air to walk to.
+AIR: int = 5
 # How far beyond the box round the start and the goal a route may wander.
 MARGIN: int = 4
 # The same, for the quick search that is tried first.
@@ -75,14 +94,16 @@ NO_ROUTE: int = 0
 
 # The route being followed. A function cannot rebind a module's name, but it
 # can change a dict the name holds, so the state lives here. "at" is the
-# tile the last step along the route should have reached.
-route: dict = {"aim": None, "steps": [], "at": None, "trail": []}
+# tile the last step along the route should have reached, and "aired"
+# whether the bot has stepped out of smog to search (advance).
+route: dict = {"aim": None, "steps": [], "at": None, "trail": [], "aired": False}
 # The map's edges, once a bot has stood at them: the last row or column
 # on the map on each side.
 edge: dict = {"n": None, "e": None, "s": None, "w": None}
 # The tile a flooded bot is digging down to drain its own (escape_step).
 sump: dict = {"at": None}
-# Whether the last search passed over a tile for the waste on it (path).
+# Whether the last search passed over a tile for the waste on it, or for
+# the smog over it (path).
 shut: dict = {"waste": False}
 
 
@@ -124,8 +145,9 @@ def try_step(d: str, drop: bool = False, foul: bool = False) -> bool:
     and the map's edge. Pass drop=True to step off a drop as well, and
     fall.
 
-    A tile that holds waste is refused too, since a bot standing on
-    waste loses health every tick: pass foul=True to step onto it.
+    A tile that holds waste is refused too, and one in smog of
+    SMOG_HARM or more, since a bot standing on either loses health every
+    tick: pass foul=True to step onto it.
 
     A bot with pace that moves into a standing bot bonks it a tile
     onward, off a cliff if there is one. So a bot with pace steps with
@@ -142,7 +164,7 @@ def try_step(d: str, drop: bool = False, foul: bool = False) -> bool:
     t = tile(x, y)
     if t is None or not standable(t):
         return False
-    if t.waste > 0 and not foul:
+    if (t.waste > 0 or t.smog >= SMOG_HARM) and not foul:
         return False
     if abs(t.height - tile(here[0], here[1]).height) > STEP:
         return False
@@ -190,10 +212,10 @@ def path(
     by steps a bot may take, that stays within `margin` tiles of the
     box round here and the goals.
 
-    A route keeps off tiles that hold waste, but for the goals
-    themselves, and shut["waste"] says afterward whether the search
-    passed over any tile for that. Pass foul=True for a route that may
-    cross waste.
+    A route keeps off tiles that hold waste and tiles in smog of
+    SMOG_HARM or more, but for the goals themselves, and shut["waste"]
+    says afterward whether the search passed over any tile for either.
+    Pass foul=True for a route that may cross them.
 
     Returns [] when already on a goal, and None when no route is found
     within the search box and limit. A route goes only between tiles at
@@ -291,7 +313,7 @@ def path(
             elif t.terrain != "ground" or t.building is not None or t.water > WADE:
                 came[q] = None
                 continue
-            elif t.waste > 0 and not foul and q not in targets:
+            elif (t.waste > 0 or t.smog >= SMOG_HARM) and not foul and q not in targets:
                 shut["waste"] = True
                 came[q] = None
                 continue
@@ -330,6 +352,7 @@ def forget() -> None:
     route["steps"] = []
     route["at"] = None
     route["trail"] = []
+    route["aired"] = False
 
 
 def along(here: tuple[int, int]) -> bool:
@@ -354,14 +377,16 @@ def along(here: tuple[int, int]) -> bool:
 
 
 def skirt(here: tuple[int, int], aim: tuple[int, int], upright: bool) -> bool:
-    """Step round the waste on the tile ahead, the one `move_to` would
-    step onto on the way to aim; True if the bot moved.
+    """Step round the waste on the tile ahead, or the smog over it, the
+    tile `move_to` would step onto on the way to aim; True if the bot
+    moved.
 
-    A bot standing on waste loses health every tick. So it steps to one
-    side instead, the side nearer aim first, and goes on from there:
-    `upright` says the tile ahead is north or south of it, so the sides
-    are east and west. It takes no step back onto a tile it has just
-    left, and none onto more waste. False, and no step, when the tile
+    A bot standing on waste loses health every tick, and so does one in
+    smog of SMOG_HARM or more. So it steps to one side instead, the side
+    nearer aim first, and goes on from there: `upright` says the tile
+    ahead is north or south of it, so the sides are east and west. It
+    takes no step back onto a tile it has just left, and none onto more
+    waste or into more such smog. False, and no step, when the tile
     ahead is aim itself or neither side is a step: there is no way
     round, and the bot crosses.
     """
@@ -407,23 +432,34 @@ def advance(m: Machine, aim: tuple[int, int], beside: bool) -> int:
             trail.pop(0)
         # The tile move_to would step onto: the one beside the bot that
         # is nearest aim, the first of n, e, s and w among equals. If
-        # waste lies on it, the bot steps round.
+        # waste lies on it, or smog that harms, the bot steps round.
         x, y = here
-        dx = aim[0] - x
-        dy = aim[1] - y
+        ax, ay = aim
+        dx = ax - x
+        dy = ay - y
         if abs(dy) > abs(dx) or (abs(dy) == abs(dx) and (dy > 0 or dx < 0)):
             t = tile(x, y + (1 if dy > 0 else -1))
         else:
             t = tile(x + (1 if dx > 0 else -1), y)
-        if t is not None and t.waste > 0 and skirt(here, aim, t.x == x):
+        if t is not None and (t.waste > 0 or t.smog >= SMOG_HARM) and skirt(here, aim, t.x == x):
             return STEPPED
         try:
-            move_to(aim[0], aim[1])
+            move_to(ax, ay)
             return STEPPED
         except ValueError:
             pass
-    # Pacing, or boxed in: search.
+    # Pacing, or boxed in: search. A search takes many ticks, and smog
+    # rises and falls while it runs. So a bot in smog, or in air not
+    # far short of it, first steps out to thinner, once, and searches
+    # from where that leaves it.
     route["trail"] = []
+    if not route["aired"]:
+        route["aired"] = True
+        if clear_step(THIN):
+            while clear_step(THIN):
+                pass
+            return SLOW
+    route["aired"] = False
     # A way round something small is close by: look there first, which
     # is quick, and only then further out.
     goals = neighbors(aim) if beside else [aim]
@@ -431,7 +467,8 @@ def advance(m: Machine, aim: tuple[int, int], beside: bool) -> int:
     if found is None:
         found = path(goals)
     if found is None and shut["waste"]:
-        # Waste was in the way, and there is no way round it: cross.
+        # Waste or smog was in the way, and there is no way round it:
+        # cross.
         found = path(goals, SEARCH_LIMIT, MARGIN, True)
     if found is None:
         wait(1)
@@ -464,19 +501,19 @@ def go_to(p: tuple[int, int]) -> bool | None:
     False if it is not there yet, None when no route was found (the bot
     waits a tick, and the next call tries again).
     """
-    aim = at(p)
+    aim = (p[0], p[1])
+    m = me()
     took = 0
-    while True:
-        m = me()
-        if m.pos == aim:
-            forget()
-            return True
+    while m.pos != aim:
         if took >= STRIDE:
             return False
         did = advance(m, aim, False)
         if did != STEPPED:
             return None if did == NO_ROUTE else False
         took += 1
+        m = me()
+    forget()
+    return True
 
 
 def step_off() -> bool:
@@ -514,6 +551,90 @@ def approach(p: tuple[int, int]) -> bool | None:
         if did != STEPPED:
             return None if did == NO_ROUTE else False
         took += 1
+
+
+# Getting out of smog
+
+
+def smoggy(p: tuple[int, int]) -> bool:
+    """True if the smog on tile p would harm a bot standing there: it
+    has reached SMOG_HARM, as far as the team knows."""
+    t = tile(p[0], p[1])
+    return t is not None and t.smog >= SMOG_HARM
+
+
+def clear_step(level: int = SMOG_HARM) -> bool:
+    """One move out of smog that harms, to clean air; False at once when
+    the air where the bot stands does no harm: when its smog is under
+    `level`.
+
+    A bot in smog of SMOG_HARM or more loses health every tick, and
+    looking for work takes many ticks. So a program calls this before it
+    looks, and the bot does its thinking in clean air: a job whose place
+    is in the smog steps in, acts and comes back round to this.
+
+    The bot steps to the tile beside it with the least smog, if that is
+    clean air. With none beside it, it looks further, straight north,
+    east, south and west, AIR tiles at most, over ground it may stand on
+    and that holds no waste, and walks to the nearest clean air it sees,
+    through the smog between: a plume against the map's edge is thinnest
+    in the corner, which is no way out. Seeing none, it steps to a tile
+    beside it with less smog than its own.
+
+    False, and no step, when there is nowhere better to go or bots stand
+    in the way. And False while the bot is following a searched route,
+    which crosses smog only where there is no way round: stepping back
+    out would undo the crossing.
+    """
+    here = me().pos
+    mine = tile(here[0], here[1])
+    if mine.smog < level or route["steps"]:
+        return False
+    # The tiles beside the bot, as (smog, direction): those in clean
+    # air, and those in smog, which it may look past.
+    clean = []
+    smoky = []
+    for d in DIRS:
+        o = OFFSETS[d]
+        t = tile(here[0] + o[0], here[1] + o[1])
+        if t is not None and standable(t) and t.waste <= 0:
+            if t.smog < level:
+                clean.append((t.smog, d))
+            else:
+                smoky.append((t.smog, d))
+    clean.sort()
+    for w in clean:
+        if try_step(w[1], False, True):
+            return True
+    # Clean air further off, as (steps to it, direction).
+    far = []
+    for w in smoky:
+        o = OFFSETS[w[1]]
+        for n in range(2, AIR + 1):
+            t = tile(here[0] + o[0] * n, here[1] + o[1] * n)
+            if t is None or not standable(t) or t.waste > 0:
+                break
+            if t.smog < level:
+                far.append((n, w[1]))
+                break
+    far.sort()
+    for w in far:
+        took = 0
+        while took < w[0]:
+            # A bot with pace steps aside for one in its way, back into
+            # the smog as likely as not: it waits a tick, and has none.
+            if took:
+                wait(1)
+            if not try_step(w[1], False, True):
+                break
+            took += 1
+        if took:
+            return True
+    smoky.sort()
+    for w in smoky:
+        if w[0] < mine.smog and try_step(w[1], False, True):
+            return True
+    return False
 
 
 # Getting out of a flood
