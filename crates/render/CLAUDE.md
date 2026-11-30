@@ -57,8 +57,15 @@ tints can cover each other on the screen where a tile stands above
 another: `tint_quads` holds a mesh for each step of the ramp and another
 for each step on a remembered tile, shared with no other layer, so that
 two tints share a mesh only when they share a material, and then they
-blend the same in either order. A new translucent layer
-over paint, or over any other translucent mesh, follows the same rule.
+blend the same in either order. The haze over a tile whose smog would
+harm a bot (Q70) is `haze_layers`, three wispy layers in one mesh, and
+`haze_layers_kept` for a remembered tile's, which is another material;
+two hazes do cover each other on the screen and do share a mesh, which
+is sound only because the haze is one color throughout and its texture
+varies its alpha alone: two layers of one color blend the same in
+either order, and two of different colors would not. A new translucent
+layer over paint, or over any other translucent mesh, follows the same
+rule.
 
 **Reproducing it.** It takes scale: paint most of the screen, put the layer
 over all of it, and compare a burst of consecutive frames. A three-tile test

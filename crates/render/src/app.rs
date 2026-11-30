@@ -350,7 +350,8 @@ mod tests {
         };
         assert_eq!(state.view, Shown::PLAIN, "a match starts on plain");
         // Stepping on changes the layout, which is then saved.
-        let water = Shown::PLAIN.next();
+        let water = Shown::named("water");
+        assert_ne!(water, Shown::PLAIN);
         state.show(water);
         assert_eq!((state.view, state.layout.view.as_str()), (water, "water"));
         assert!(state.layout_dirty);

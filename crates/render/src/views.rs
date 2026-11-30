@@ -53,8 +53,9 @@ pub struct View {
     /// thousandths of the unit, or `None` for a tile that holds none
     /// and is left untinted.
     pub amount: fn(&TileMemory, &Tuning) -> Option<u64>,
-    /// How the amounts on the map become the ramp's ends.
-    pub ends: Ends,
+    /// How the amounts on the map become the ramp's ends, which may go
+    /// by a level in data.
+    pub ends: fn(&Tuning) -> Ends,
     /// The ramp's color at its low end, its middle and its high end.
     pub ramp: [Rgba; 3],
     /// An amount the key marks on the ramp, and what it says of it: a
@@ -65,7 +66,28 @@ pub struct View {
 
 /// The views, in the order `V` steps through them after `plain`
 /// (`docs/07`, Views).
-pub static VIEWS: [View; 4] = [
+pub static VIEWS: [View; 5] = [
+    // A pale veil to soot: the one ramp with no color in it, so that it
+    // is none of the others', thin smog reads as thin and thick as
+    // dark. Its top follows the thickest smog on the map and is never
+    // under twice the level that harms a bot, so that the notch at that
+    // level is always on the ramp, at its middle or below, and one
+    // plume, some two and a third times that level at its heart, runs
+    // the whole of it.
+    View {
+        name: "smog",
+        unit: "on a tile",
+        amount: smog,
+        ends: |tuning| Ends::Most {
+            least: harm(tuning).saturating_mul(2),
+        },
+        ramp: [
+            [0.93, 0.93, 0.88, 0.6],
+            [0.52, 0.5, 0.47, 0.84],
+            [0.09, 0.08, 0.08, 0.95],
+        ],
+        notch: Some(|tuning| (harm(tuning), "harms a bot at")),
+    },
     // Pale shallows by way of a teal to a deep blue: lighter than the
     // water sheet at one end, darker at the other and greener between,
     // so that no depth is the sheet's own color and it reads on a lake
@@ -74,7 +96,7 @@ pub static VIEWS: [View; 4] = [
         name: "water",
         unit: "levels deep",
         amount: water,
-        ends: Ends::Most { least: 1000 },
+        ends: |_| Ends::Most { least: 1000 },
         ramp: [
             [0.85, 1.0, 0.95, 0.62],
             [0.0, 0.68, 0.85, 0.82],
@@ -87,7 +109,7 @@ pub static VIEWS: [View; 4] = [
         name: "dirt",
         unit: "waste to a level of water",
         amount: dirt,
-        ends: Ends::Fixed(2000),
+        ends: |_| Ends::Fixed(2000),
         ramp: [
             [1.0, 0.95, 0.2, 0.75],
             [1.0, 0.45, 0.05, 0.86],
@@ -101,7 +123,7 @@ pub static VIEWS: [View; 4] = [
         name: "waste",
         unit: "lying on a tile",
         amount: lying,
-        ends: Ends::Most { least: 4000 },
+        ends: |_| Ends::Most { least: 4000 },
         ramp: [
             [1.0, 0.7, 0.95, 0.75],
             [0.92, 0.15, 0.8, 0.86],
@@ -116,7 +138,7 @@ pub static VIEWS: [View; 4] = [
         name: "height",
         unit: "levels",
         amount: height,
-        ends: Ends::Span,
+        ends: |_| Ends::Span,
         ramp: [
             [0.05, 0.03, 0.08, 0.88],
             [0.72, 0.38, 0.1, 0.85],
@@ -131,6 +153,17 @@ pub static VIEWS: [View; 4] = [
 fn thousandths(amount: u128, per: u128) -> u64 {
     let n = amount.saturating_mul(1000).div_ceil(per.max(1));
     u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// The smog on the tile (`docs/11`): a whole number, on rock as on
+/// ground.
+fn smog(mem: &TileMemory, _: &Tuning) -> Option<u64> {
+    (mem.smog > 0).then(|| u64::from(mem.smog) * 1000)
+}
+
+/// The smog from which a bot standing in it is harmed (`docs/11`).
+fn harm(tuning: &Tuning) -> u64 {
+    u64::from(tuning.smog_harm) * 1000
 }
 
 /// How deep the tile's water stands, in levels.
@@ -309,7 +342,7 @@ pub fn read<'a>(
             (view.amount)(mem, tuning).map(|a| (p, a, mem.state == TileState::Remembered))
         })
         .collect();
-    let ends = ends(view.ends, held.iter().map(|h| h.1));
+    let ends = ends((view.ends)(tuning), held.iter().map(|h| h.1));
     let tints = held
         .into_iter()
         .map(|(p, amount, remembered)| {
@@ -379,12 +412,14 @@ mod tests {
     use crate::power::tests::tile;
     use sim::map::Height;
 
-    /// The data's tuning, at a thousand parts to a level and a thousand
-    /// grains to a unit of waste whatever the data says.
+    /// The data's tuning, at a thousand parts to a level, a thousand
+    /// grains to a unit of waste and smog that harms from sixty,
+    /// whatever the data says.
     fn tuning() -> Tuning {
         Tuning {
             parts: 1000,
             grains: 1000,
+            smog_harm: 60,
             ..Tuning::load()
         }
     }
@@ -429,8 +464,8 @@ mod tests {
                 break;
             }
         }
-        // `docs/07`'s table, less `smog`, whose tile field has not landed.
-        assert_eq!(names, ["plain", "water", "dirt", "waste", "height"]);
+        // `docs/07`'s table, in its order.
+        assert_eq!(names, ["plain", "smog", "water", "dirt", "waste", "height"]);
         // The tools window lists them in the same order.
         let listed: Vec<&str> = Shown::all().map(Shown::name).collect();
         assert_eq!(listed, names);
@@ -520,6 +555,81 @@ mod tests {
             assert!(round >= n && round < n * 2, "{n} to {round}");
         }
         assert_eq!(round_up(u64::MAX), u64::MAX, "and never overflows");
+    }
+
+    #[test]
+    fn smog_is_tinted_by_how_much_is_on_the_tile_rock_and_ground_alike() {
+        let view = named("smog");
+        let air = |x, smog| at(x, move |m| m.smog = smog);
+        // One plume as the shipped numbers leave it (`docs/11`): its
+        // heart, the tiles beside it, its corners, and thinner out.
+        let plume = [
+            air(0, 137),
+            air(1, 108),
+            air(2, 67),
+            air(3, 45),
+            air(4, 31),
+            air(5, 9),
+            air(6, 0),
+        ];
+        let r = reading(view, &plume);
+        // The thickest on the map, rounded up.
+        assert_eq!(r.ends, (0, 150_000));
+        let steps: Vec<u8> = (0..6).map(|x| tint_at(&r, x).unwrap().step).collect();
+        assert_eq!(steps, [8, 6, 4, 3, 2, 1], "one plume runs the whole ramp");
+        assert_eq!(tint_at(&r, 6), None, "clean air is left untinted");
+        // Thin smog alone: the top is still twice the level that harms,
+        // rounded up as any top is, and it reads as the little it is.
+        let r = reading(view, &plume[4..]);
+        assert_eq!(r.ends, (0, 150_000));
+        assert_eq!(tint_at(&r, 4).unwrap().step, 2);
+        assert_eq!(tint_at(&r, 5).unwrap().step, 1);
+        // Plumes that meet: the top follows the thickest.
+        let r = reading(view, &[air(0, 410), air(1, 137)]);
+        assert_eq!(r.ends, (0, 500_000));
+        // Rock holds smog as ground does, and is tinted as ground is.
+        let mut rock = air(0, 67);
+        rock.1.terrain = sim::map::Terrain::Rock;
+        let r = reading(view, &[rock, air(1, 67)]);
+        assert_eq!(tint_at(&r, 0), tint_at(&r, 1));
+        assert!(tint_at(&r, 0).is_some());
+    }
+
+    /// The level that harms a bot is marked on the smog view's key, and
+    /// is on the ramp whatever the map holds and whatever the data says.
+    #[test]
+    fn the_smog_views_key_marks_the_level_that_harms_a_bot() {
+        let view = named("smog");
+        let t = tuning();
+        let air = |x, smog| at(x, move |m| m.smog = smog);
+        for most in [0, 1, 59, 60, 137, 500, 40_000] {
+            let r = reading(view, &[air(0, most)]);
+            assert!(r.ends.1 >= 120_000, "never under twice the level");
+            let k = key(view, r.ends, &t);
+            let (along, label) = k.notch.unwrap();
+            assert_eq!(label, "harms a bot at 60");
+            assert!(along > 0.0 && along <= 0.5, "{most}: at {along}");
+            // The notch is where the ramp's steps say it is: a tile at
+            // the level is drawn in the step the notch stands in.
+            let step = step(60_000, r.ends);
+            let (from, to) = (f32::from(step - 1) / 8.0, f32::from(step) / 8.0);
+            assert!(along > from && along <= to, "{most}: step {step}");
+        }
+        let one = key(view, (0, 150_000), &t);
+        assert_eq!(one.title, "smog — on a tile");
+        assert_eq!((one.low.as_str(), one.high.as_str()), ("0", "150"));
+        assert_eq!(one.notch.unwrap().0, 0.4);
+        // Another level in data moves the notch and the least top.
+        let strict = Tuning {
+            smog_harm: 10,
+            ..tuning()
+        };
+        let r = read(view, [], &strict);
+        assert_eq!(r.ends, (0, 20_000));
+        assert_eq!(
+            key(view, r.ends, &strict).notch.unwrap().1,
+            "harms a bot at 10"
+        );
     }
 
     #[test]
@@ -634,7 +744,7 @@ mod tests {
                 at(x, move |m| {
                     m.state = state;
                     m.height = Height::new(3, 9).unwrap();
-                    (m.water, m.dirt, m.waste) = (800, 300, num("3"));
+                    (m.water, m.dirt, m.waste, m.smog) = (800, 300, num("3"), 45);
                 })
             };
             let tiles = [
@@ -753,7 +863,7 @@ mod tests {
         assert_eq!(decimal(470_100), "470.1");
     }
 
-    /// A view may mark a level on its key, as `smog` will the level that
+    /// A view may mark a level on its key, as `smog` does the level that
     /// harms a bot: the key says the level and where on the ramp it is.
     #[test]
     fn the_key_marks_a_views_notch_on_the_ramp() {
@@ -761,7 +871,7 @@ mod tests {
             name: "marked",
             unit: "units",
             amount: |_, _| None,
-            ends: Ends::Most { least: 1000 },
+            ends: |_| Ends::Most { least: 1000 },
             ramp: VIEWS[0].ramp,
             notch: Some(|tuning| (u64::from(tuning.parts) / 2, "harms a bot at")),
         };

@@ -168,6 +168,91 @@ pub const WASTE_COLOR: Color = Color::srgb(0.36, 0.32, 0.04);
 pub const WATER_COLOR: Color = Color::srgba(0.2, 0.5, 0.85, 0.6);
 pub const MURK_COLOR: Color = Color::srgba(0.24, 0.17, 0.03, 0.94);
 
+/// The haze over a tile whose smog would harm a bot (Q70): a foul
+/// yellow-brown, which is neither the grass's green, water's blue nor
+/// the cold shade of a remembered tile, and lighter than waste's own
+/// mustard.
+pub const HAZE_COLOR: Color = Color::srgb(0.58, 0.47, 0.22);
+
+/// How high over a tile's upper face the middle of its haze lies, and
+/// where its layers lie from there: the lowest about a bot's knees, the
+/// next at its shoulders and the last over its head, so that a bot in
+/// bad air stands in it to see, and is not hidden by it.
+pub const HAZE_MIDDLE: f32 = 0.52;
+pub const HAZE_LAYERS: [f32; 3] = [-0.3, 0.0, 0.3];
+
+/// How solid the haze is at its thinnest and at its thickest, a layer:
+/// all but clear between its wisps, so that what is on the tile shows
+/// through them, and thick enough in them to be seen for smoke.
+const HAZE_THIN: f32 = 0.02;
+const HAZE_THICK: f32 = 0.55;
+
+/// How solid a layer of the haze is at a point of its tile, `u` and `v`
+/// each from nothing at one edge to one at the other: wisps, and the
+/// same at a tile's opposite edges, so that they run on from tile to
+/// tile and a plume is one haze and not a board of squares.
+pub fn haze_alpha(u: f32, v: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let across = (TAU * (u + 0.18 * (TAU * v).sin())).sin();
+    let along = (TAU * (2.0 * v + 0.15 * (TAU * u).sin()) + 1.3).sin();
+    // Drawn up into wisps with clear air between them.
+    let t = ((0.2 + 0.3 * across + 0.2 * along) / 0.5).clamp(0.0, 1.0);
+    let wisp = t * t * (3.0 - 2.0 * t);
+    HAZE_THIN + (HAZE_THICK - HAZE_THIN) * wisp
+}
+
+/// A layer of the haze: white, which the material colors, and as solid
+/// at each point as [`haze_alpha`] says. One color throughout, so that
+/// two layers blend the same whichever is drawn first
+/// (`crates/render/CLAUDE.md`).
+fn haze_image() -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    let mut image = glyph(|p| {
+        let alpha = haze_alpha(p.x / 32.0, p.y / 32.0);
+        [255, 255, 255, (alpha * 255.0).round() as u8]
+    });
+    // It repeats, so that it can drift ([`haze_drift`]).
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// How far the haze's wisps have drifted across their tile `now`
+/// seconds in, each way, in tiles: slowly, so that the haze reads as
+/// air and not as a mark on the ground. The wisps repeat a tile on, so
+/// only the part of a tile counts, and a plume stays one haze as they
+/// go. Each layer is turned a quarter from the last, so each drifts
+/// its own way.
+pub fn haze_drift(now: f32) -> Vec2 {
+    Vec2::new((now * 0.045).fract(), (now * 0.028).fract())
+}
+
+/// The haze over a tile (Q70): flat layers a tile wide, one over
+/// another about the origin ([`HAZE_LAYERS`]), each turned a quarter
+/// from the last so that their wisps cross, the lowest first so that
+/// they blend upward as the camera sees them.
+pub fn haze_mesh() -> Mesh {
+    let mut all: Option<Mesh> = None;
+    for (i, y) in HAZE_LAYERS.into_iter().enumerate() {
+        let layer = Plane3d::default()
+            .mesh()
+            .size(1.0, 1.0)
+            .build()
+            .rotated_by(Quat::from_rotation_y(
+                std::f32::consts::FRAC_PI_2 * i as f32,
+            ))
+            .translated_by(Vec3::Y * y);
+        match &mut all {
+            Some(mesh) => mesh.merge(&layer).expect("layers merge"),
+            None => all = Some(layer),
+        }
+    }
+    all.expect("at least one layer")
+}
+
 /// The side of the quad a view's tint is drawn on (Q70): the tile's own
 /// slab's, so that the grid still shows between two tints.
 pub const TINT_SIDE: f32 = 0.96;
@@ -1030,6 +1115,13 @@ pub struct Palette {
     /// so two that differ in material differ in mesh
     /// (`crates/render/CLAUDE.md`).
     pub tint_quads: Vec<Handle<Mesh>>,
+    /// The haze over a tile whose smog would harm a bot (Q70;
+    /// [`haze_mesh`]), and a copy for a remembered tile's. See-through
+    /// over everything on its tile, so neither is shared with any other
+    /// layer; and a remembered tile's haze is another material, so it
+    /// is another mesh (`crates/render/CLAUDE.md`).
+    pub haze_layers: Handle<Mesh>,
+    pub haze_layers_kept: Handle<Mesh>,
 
     pub ground_mat: Handle<StandardMaterial>,
     /// Ground with water on it (Q65): the same art, darker. Animated
@@ -1141,6 +1233,9 @@ pub struct Palette {
     /// so that a tint is the key's color in shade and in sun; a
     /// remembered tile's is its memory twin ([`Palette::dim`]).
     pub tint_mats: Vec<Vec<Handle<StandardMaterial>>>,
+    /// The haze (Q70): one color, in wisps ([`haze_alpha`]). Unlit, as
+    /// a tint is; a remembered tile's is its memory twin.
+    pub haze_mat: Handle<StandardMaterial>,
 }
 
 impl Palette {
@@ -1327,6 +1422,8 @@ impl Palette {
             ground_plan_block: meshes.add(Cuboid::new(0.8, 1.0, 0.8)),
             ground_hatch_quad: meshes.add(Cuboid::new(0.8, 2.0 * MARK_HALF, 0.8)),
             ramp_wedge: meshes.add(ramp_mesh()),
+            haze_layers: meshes.add(haze_mesh()),
+            haze_layers_kept: meshes.add(haze_mesh()),
             tint_quads: (0..QUADS)
                 .map(|_| meshes.add(Plane3d::default().mesh().size(TINT_SIDE, TINT_SIDE)))
                 .collect(),
@@ -1538,6 +1635,13 @@ impl Palette {
                 cull_mode: None,
                 ..default()
             }),
+            haze_mat: materials.add(StandardMaterial {
+                base_color: HAZE_COLOR,
+                base_color_texture: Some(assets.add(haze_image())),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            }),
             tint_mats: VIEWS
                 .iter()
                 .map(|view| {
@@ -1553,6 +1657,18 @@ impl Palette {
             ghosts: HashMap::new(),
             solids: HashMap::new(),
         }
+    }
+
+    /// What the haze over a tile is drawn with (Q70): the mesh of its
+    /// state, and the live material, whose memory twin a remembered
+    /// tile takes.
+    pub fn haze(&self, remembered: bool) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+        let mesh = if remembered {
+            &self.haze_layers_kept
+        } else {
+            &self.haze_layers
+        };
+        (mesh.clone(), self.haze_mat.clone())
     }
 
     /// What a view's tint on a tile is drawn with (Q70): the mesh of
@@ -1871,6 +1987,66 @@ mod tests {
             over.iter()
                 .all(|p| p.x.abs() < INCINERATOR_BLOCK.x && p.z.abs() < INCINERATOR_BLOCK.z)
         );
+    }
+
+    /// The haze is layers a tile wide, the lowest first, that a bot
+    /// stands in: one under its top and one over it. It is see-through
+    /// everywhere and never gone, and its wisps run on from a tile to
+    /// the next.
+    #[test]
+    fn the_haze_is_wisps_in_layers_about_a_bot() {
+        let mesh = haze_mesh();
+        let (low, high) = reach(&mesh);
+        assert!((low - Vec3::new(-0.5, HAZE_LAYERS[0], -0.5)).length() < 1e-6);
+        assert!((high - Vec3::new(0.5, HAZE_LAYERS[2], 0.5)).length() < 1e-6);
+        let heights: Vec<f32> = positions(&mesh).chunks(4).map(|quad| quad[0].y).collect();
+        assert_eq!(heights, HAZE_LAYERS, "a layer a quad, the lowest first");
+        assert!(
+            positions(&mesh)
+                .chunks(4)
+                .all(|q| q.iter().all(|p| p.y == q[0].y))
+        );
+        // Over the ground and whatever lies on it, and about a bot's
+        // top, which stands `2 * BOT_HALF` over its tile.
+        const BOT_TOP: f32 = 2.0 * BOT_HALF;
+        const {
+            assert!(HAZE_MIDDLE + HAZE_LAYERS[0] > 0.15);
+            assert!(HAZE_MIDDLE + HAZE_LAYERS[1] < BOT_TOP);
+            assert!(HAZE_MIDDLE + HAZE_LAYERS[2] > BOT_TOP);
+        }
+        // Wisps: thick in places and all but clear in others, never
+        // solid and never nothing, so that what is on the tile shows
+        // between them through all three layers.
+        let grid: Vec<f32> = (0..32).map(|i| (i as f32 + 0.5) / 32.0).collect();
+        let alphas: Vec<f32> = grid
+            .iter()
+            .flat_map(|u| grid.iter().map(|v| haze_alpha(*u, *v)))
+            .collect();
+        let (least, most) = alphas
+            .iter()
+            .fold((1.0f32, 0.0f32), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!((HAZE_THIN..0.05).contains(&least), "{least}");
+        assert!(most <= HAZE_THICK && most > 0.5, "{most}");
+        let mean = alphas.iter().sum::<f32>() / alphas.len() as f32;
+        assert!(1.0 - (1.0 - mean).powi(3) < 0.6, "{mean}");
+        let clear = alphas.iter().filter(|a| **a < 0.1).count();
+        assert!(clear * 3 > alphas.len(), "a third of a layer is clear");
+        // The same at a tile's opposite edges, each way: so they run
+        // on across tiles, and wherever they have drifted to.
+        for t in &grid {
+            assert!((haze_alpha(0.0, *t) - haze_alpha(1.0, *t)).abs() < 1e-4);
+            assert!((haze_alpha(*t, 0.0) - haze_alpha(*t, 1.0)).abs() < 1e-4);
+        }
+        // They drift slowly, a tile in some twenty seconds and more,
+        // and never by more than a tile, the wisps being the same a
+        // tile on.
+        assert_eq!(haze_drift(0.0), Vec2::ZERO);
+        let (a, b) = (haze_drift(10.0), haze_drift(10.1));
+        assert!(a != b && (b - a).length() < 0.01);
+        for now in [0.3, 21.9, 22.3, 35.8, 4000.7] {
+            let d = haze_drift(now);
+            assert!((0.0..1.0).contains(&d.x) && (0.0..1.0).contains(&d.y));
+        }
     }
 
     /// The water sheet goes from clean to murk a step at a time, each

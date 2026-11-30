@@ -31,6 +31,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+pub mod air;
 pub mod app;
 pub mod breakpoints;
 pub mod camera;

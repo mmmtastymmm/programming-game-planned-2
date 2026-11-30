@@ -7,6 +7,7 @@
 //! The look is the predecessor's: fog as an opaque cover over the unknown
 //! and a cold, unlit twin of every material for the remembered.
 
+use crate::air;
 use crate::app::{DriverResource, Screen, Tool, ViewState};
 use crate::camera::{OrbitCam, orbit_transform};
 use crate::driver::Driver;
@@ -14,11 +15,11 @@ use crate::motion::{self, Pose};
 use crate::outlines::{TeamColors, TeamMats};
 use crate::palette::{
     AQUEDUCT_DECK, AQUEDUCT_LEGS, BOT_HALF, COMPOSTER_FLOOR, COMPOSTER_HALF, COMPOSTER_POST,
-    FLAME_HALF, Frame, INCINERATOR_BLOCK, INCINERATOR_STACK_AT, INCINERATOR_STACK_RISE, Interface,
-    LANDFILL_FLOOR, LANDFILL_HALF, LANDFILL_WALL, LENS_BARREL_Z, LENS_GLASS_Z, LENS_Y, LEVEL_RISE,
-    MARK_HALF, PURIFIER_FUNNEL, PURIFIER_HALF, PURIFIER_HEAD, PURIFIER_RADIUS, Palette,
-    ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM, SPOUT_POST, TANK_HALF, TANK_RIM, WATER_SINK, block_y_off,
-    body_half, tint,
+    FLAME_HALF, Frame, HAZE_MIDDLE, INCINERATOR_BLOCK, INCINERATOR_STACK_AT,
+    INCINERATOR_STACK_RISE, Interface, LANDFILL_FLOOR, LANDFILL_HALF, LANDFILL_WALL, LENS_BARREL_Z,
+    LENS_GLASS_Z, LENS_Y, LEVEL_RISE, MARK_HALF, PURIFIER_FUNNEL, PURIFIER_HALF, PURIFIER_HEAD,
+    PURIFIER_RADIUS, Palette, ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM, SPOUT_POST, TANK_HALF, TANK_RIM,
+    WATER_SINK, block_y_off, body_half, tint,
 };
 use crate::power::{self, WireLook};
 use crate::views::{self, Shown, Tint};
@@ -253,6 +254,9 @@ pub struct Entities {
     pub tints: HashMap<TilePos, (TintSeen, Entity)>,
     pub tints_seen: Option<((u64, u64, u64), Shown)>,
     pub view_ends: Option<(u64, u64)>,
+    /// The haze over each tile whose smog would harm a bot (Q70), as it
+    /// was last drawn, and its entity: worked out with the tints.
+    pub haze: HashMap<TilePos, (HazeSeen, Entity)>,
 }
 
 impl Entities {
@@ -284,6 +288,10 @@ pub struct Tuning {
     pub waste: HashMap<&'static str, lang::Num>,
     pub burn_rate: HashMap<&'static str, lang::Num>,
     pub grains: u32,
+    /// The smog on a tile from which a bot standing on it is harmed
+    /// (`docs/11`): where the haze begins, and the notch on the smog
+    /// view's key.
+    pub smog_harm: u32,
     /// Where the ground of a tile the team has never seen is drawn: at
     /// the height a map gives a tile it names none for.
     pub unknown_top: f32,
@@ -305,6 +313,7 @@ impl Tuning {
         let mut waste = HashMap::new();
         let mut burn_rate = HashMap::new();
         let mut grains = 1;
+        let mut smog_harm = u32::MAX;
         let mut unknown_top = 0.0;
         let mut drop = 1.5 * LEVEL_RISE;
         if let Ok(d) = sim::Data::load() {
@@ -312,6 +321,7 @@ impl Tuning {
             wet = d.world.water.wet;
             parts = d.world.water.parts.max(1);
             grains = d.world.waste.grains.max(1);
+            smog_harm = d.world.smog.harm;
             unknown_top = f32::from(d.world.height.default) * LEVEL_RISE;
             for m in Model::ALL {
                 if let Some(md) = d.machines.models.get(m.name()) {
@@ -346,6 +356,7 @@ impl Tuning {
             waste,
             burn_rate,
             grains,
+            smog_harm,
             unknown_top,
             drop,
         }
@@ -864,6 +875,51 @@ pub struct TintSeen {
     pub slope: (i32, i32),
 }
 
+/// A tile's haze as it was last drawn: whether dimmed, and how high its
+/// middle lies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HazeSeen {
+    pub remembered: bool,
+    pub y: f32,
+}
+
+/// Where the middle of a tile's haze lies (Q70): [`HAZE_MIDDLE`] over
+/// the tile's upper face — a rock's summit as much as the ground — or
+/// over its water where a sheet of it stands on the tile.
+fn haze_place(look: &TileLook, water_parts: u32) -> f32 {
+    let depth = if look.wet && look.terrain == Terrain::Ground {
+        look.water as f32 / water_parts.max(1) as f32 * LEVEL_RISE
+    } else {
+        0.0
+    };
+    surface_of(look) + depth + HAZE_MIDDLE
+}
+
+/// Bring a layer of one entity a tile to what it should be: what is
+/// drawn as `want` has it stays, the rest goes, and what is left of
+/// `want` is drawn afresh by `spawn`.
+fn redraw<S: PartialEq + Copy>(
+    commands: &mut Commands,
+    drawn: &mut HashMap<TilePos, (S, Entity)>,
+    mut want: HashMap<TilePos, S>,
+    mut spawn: impl FnMut(&mut Commands, TilePos, S) -> Option<Entity>,
+) {
+    drawn.retain(|p, (seen, entity)| {
+        if want.get(p) == Some(&*seen) {
+            want.remove(p);
+            true
+        } else {
+            commands.entity(*entity).despawn();
+            false
+        }
+    });
+    for (p, seen) in want {
+        if let Some(entity) = spawn(commands, p, seen) {
+            drawn.insert(p, (seen, entity));
+        }
+    }
+}
+
 /// Where a view's tint lies on a tile: over the water sheet where the
 /// tile is wet, tipped as the sheet is, and over the ground and its
 /// paint where it is not.
@@ -896,6 +952,12 @@ fn sheet_tilt(slope: (i32, i32), water_parts: u32) -> (Quat, Vec3) {
 /// the see-through mesh rule ([`Tint::quad`]); they lie over the ground,
 /// its paint and its water, and under everything else, which is drawn
 /// as on the plain map.
+///
+/// And the haze of the plain map (Q70; [`air::haze`]): over each known
+/// tile whose smog would harm a bot, layers of see-through wisps about
+/// the height of a bot, with a mesh of their own and another for a
+/// remembered tile's. No view has it, so a tint and a haze never lie on
+/// one tile.
 pub fn sync_tints(
     mut commands: Commands,
     driver: NonSend<DriverResource>,
@@ -942,40 +1004,53 @@ pub fn sync_tints(
             );
         }
     }
-    // What is drawn as it should be stays; the rest goes, and what is
-    // left of `want` is drawn afresh.
-    ents.tints.retain(|p, (seen, entity)| {
-        if want.get(p) == Some(&*seen) {
-            want.remove(p);
-            true
-        } else {
-            commands.entity(*entity).despawn();
-            false
-        }
-    });
-    for (p, seen) in want {
-        let Some((mesh, live)) = palette.tint(seen.view, seen.tint) else {
-            continue;
-        };
+    redraw(&mut commands, &mut ents.tints, want, |commands, p, seen| {
+        let (mesh, live) = palette.tint(seen.view, seen.tint)?;
         let material = if seen.tint.remembered {
             palette.dim(&mut materials, &live)
         } else {
             live
         };
         let (turn, stretch) = sheet_tilt(seen.slope, tuning.parts);
-        let entity = commands
-            .spawn((
-                DespawnOnEnter(Screen::Start),
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                Transform::from_translation(frame.tile_xyz(p, seen.y))
-                    .with_rotation(turn)
-                    .with_scale(stretch),
-                bevy::light::NotShadowCaster,
-            ))
-            .id();
-        ents.tints.insert(p, (seen, entity));
+        let entity = commands.spawn((
+            DespawnOnEnter(Screen::Start),
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(frame.tile_xyz(p, seen.y))
+                .with_rotation(turn)
+                .with_scale(stretch),
+            bevy::light::NotShadowCaster,
+        ));
+        Some(entity.id())
+    });
+    // The haze, on the plain map.
+    let mut hazy: HashMap<TilePos, HazeSeen> = HashMap::new();
+    if let Some(team) = snap.teams.iter().find(|t| t.id == player) {
+        let tiles = team.tiles.iter().map(|(p, mem)| (*p, mem));
+        for (p, remembered) in air::haze(state.view, tiles, tuning.smog_harm) {
+            let Some(tile) = ents.tiles.get(&p) else {
+                continue;
+            };
+            let y = haze_place(&tile.look, tuning.parts);
+            hazy.insert(p, HazeSeen { remembered, y });
+        }
     }
+    redraw(&mut commands, &mut ents.haze, hazy, |commands, p, seen| {
+        let (mesh, live) = palette.haze(seen.remembered);
+        let material = if seen.remembered {
+            palette.dim(&mut materials, &live)
+        } else {
+            live
+        };
+        let entity = commands.spawn((
+            DespawnOnEnter(Screen::Start),
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(frame.tile_xyz(p, seen.y)),
+            bevy::light::NotShadowCaster,
+        ));
+        Some(entity.id())
+    });
 }
 
 /// A tile's plans as a translucent version of their effect — the paint's
@@ -2966,7 +3041,8 @@ pub fn waste_looks(
             }
         }
         if let Some((fire, flames)) = view.burn {
-            let burning = waste::burning(r, tuning.burn_rate_of(r.model));
+            // The fire follows the record's `burning` (Q70).
+            let burning = waste::burning(r);
             show(fire, burning);
             if burning {
                 // Each flame stretches and thins by turns, standing on
@@ -3372,10 +3448,19 @@ pub fn sounds(
 pub fn animate(
     time: Res<Time>,
     palette: Res<Palette>,
+    ents: Res<Entities>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut clock: Local<f32>,
     mut frame: Local<usize>,
 ) {
+    // The haze drifts (Q70), while there is any: the live one, and not
+    // a remembered tile's, which is as the team last saw it.
+    if !ents.haze.is_empty()
+        && let Some(mut m) = materials.get_mut(&palette.haze_mat)
+    {
+        let drift = crate::palette::haze_drift(time.elapsed_secs());
+        m.uv_transform = bevy::math::Affine2::from_translation(drift);
+    }
     *clock += time.delta_secs();
     if *clock < 0.45 {
         return;
@@ -3819,6 +3904,15 @@ mod tests {
         rock.terrain = Terrain::Rock;
         let rock = look(&[((0, 0), rock)]);
         assert_eq!(tint_place(&rock, 100).0, surface_of(&rock) + TINT_LIFT);
+        // The haze of the plain map (Q70) lies the same height over a
+        // rock's summit as over the ground, and over the water where a
+        // sheet stands, so that it is about a bot wherever one could
+        // be; and well over a tint's place, though no tile has both.
+        assert_eq!(haze_place(&dry, 100), surface_of(&dry) + HAZE_MIDDLE);
+        assert_eq!(haze_place(&damp, 100), surface_of(&damp) + HAZE_MIDDLE);
+        assert_eq!(haze_place(&rock, 100), surface_of(&rock) + HAZE_MIDDLE);
+        assert!((haze_place(&stream, 100) - sheet - HAZE_MIDDLE).abs() < 1e-6);
+        assert!(haze_place(&dry, 100) > tint_place(&dry, 100).0 + 0.1);
         // A level sheet is neither turned nor stretched, and a sloping
         // one is stretched to still cover its tile.
         let (turn, stretch) = sheet_tilt((0, 0), 100);
