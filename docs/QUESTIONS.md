@@ -89,7 +89,9 @@ and `09`. Q70 — smog that buildings make, that spreads and thins and
 hurts a bot, and views of the map, of which smog is one — was opened
 and answered in one commit, amends Q21, Q37, Q62 and Q69, and is
 [11-air](11-air.md)'s and `07`'s, with entries in `02`, `03`, `06`,
-`08` and `10`. The
+`08` and `10`. Q71 — ground a step apart drawn as one slope, in place
+of a ramp — was opened and answered in one commit, amends Q65, and is
+`07`'s. The
 rulings of Q7, Q9, Q21,
 Q22, Q23, Q24, Q25, Q30, Q42, Q43, Q62 and Q65 are
 [02-machines](02-machines.md)'s Decided entries, `docs/03` cites Q21 and

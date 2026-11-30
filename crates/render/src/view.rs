@@ -11,8 +11,10 @@ use crate::air;
 use crate::app::{DriverResource, Screen, Tool, ViewState};
 use crate::camera::{OrbitCam, orbit_transform};
 use crate::driver::Driver;
+use crate::lie::Lie;
 use crate::motion::{self, Pose};
 use crate::outlines::{TeamColors, TeamMats};
+use crate::palette::Drape;
 use crate::palette::{
     AQUEDUCT_DECK, AQUEDUCT_LEGS, BOT_HALF, COMPOSTER_FLOOR, COMPOSTER_HALF, COMPOSTER_POST,
     FLAME_HALF, Frame, HAZE_MIDDLE, INCINERATOR_BLOCK, INCINERATOR_STACK_AT,
@@ -47,10 +49,10 @@ pub struct TileLook {
     /// Whether a spring is here, or a sink (`docs/09`).
     pub spring: bool,
     pub sink: bool,
-    /// Which of the tiles to the north, east, south and west (bit 0 to
-    /// bit 3) is ground the team knows to stand one level higher: a step
-    /// up, drawn as a ramp on this tile (Q65).
-    pub ramps: u8,
+    /// How its ground lies among the ground the team knows round it
+    /// (Q71): sloping to meet each tile a step above or below it, and
+    /// level under a building.
+    pub lie: Lie,
     /// How the water's surface slopes across the tile, in parts a tile:
     /// up to the east, and up to the north (`docs/07`: moving water shows
     /// its slope).
@@ -631,14 +633,28 @@ fn look_of(
             .copied()
             .filter(|m| m.state != TileState::Unknown && m.terrain == Terrain::Ground)
     });
-    let mut ramps = 0u8;
-    if mem.terrain == Terrain::Ground {
-        for (bit, n) in beside.iter().enumerate() {
-            if n.is_some_and(|n| n.height.level() == mem.height.level().saturating_add(1)) {
-                ramps |= 1 << bit;
-            }
-        }
-    }
+    // How the ground lies (Q71): toward each tile of ground the team
+    // knows round it. Rock stands as a block and ground under a building
+    // is levelled for it, so neither slopes; the ground beside a
+    // building's still slopes toward it, and ends in a low bank.
+    let lie = if mem.terrain == Terrain::Ground && mem.building.is_none() {
+        Lie::among(|east, north| {
+            let at = if (east, north) == (0, 0) {
+                Some(mem)
+            } else {
+                memory
+                    .get(&TilePos::new(
+                        p.x.wrapping_add(east),
+                        p.y.wrapping_add(north),
+                    ))
+                    .copied()
+                    .filter(|m| m.state != TileState::Unknown && m.terrain == Terrain::Ground)
+            };
+            at.map(|m| i32::from(m.height.level()))
+        })
+    } else {
+        Lie::FLAT
+    };
     // The water's slope: from the wet tiles either side, or from the one
     // there is and this tile; held to under half a level a tile, so the
     // sheet at the lip of a fall tips and does not stand on end.
@@ -691,7 +707,7 @@ fn look_of(
         wet,
         spring: mem.spring.is_some(),
         sink: mem.sink.is_some(),
-        ramps,
+        lie,
         slope,
         ore,
         mask,
@@ -750,6 +766,38 @@ fn surface_at(ents: &Entities, p: TilePos) -> f32 {
         .map_or(ents.unknown_top + SLAB_HALF, |t| surface_of(&t.look))
 }
 
+/// How the ground of `p` lies, as drawn now (Q71): level where the tile
+/// is unknown, under its cover.
+fn lie_at(ents: &Entities, p: TilePos) -> Lie {
+    ents.tiles
+        .get(&p)
+        .filter(|t| t.look.state != TileState::Unknown)
+        .map_or(Lie::FLAT, |t| t.look.lie)
+}
+
+/// How a wire's or a pipe's line from its tile's centre to an edge lies
+/// on ground that slopes (Q71): tipped about the line's own cross axis,
+/// stretched to still reach the edge, and lifted by half its rise. The
+/// line's mesh runs along Z, and `toward` is the edge it runs to, as
+/// east (+X) and south (+Z); `lane` is how far from the centre its lane
+/// is, both ways.
+fn line_lie(lie: Lie, lane: f32, toward: (f32, f32)) -> (Quat, f32, f32) {
+    let from = lie.rise(lane, lane);
+    let to = lie.rise(lane + toward.0 * 0.5, lane + toward.1 * 0.5);
+    let rise = to - from;
+    // A turn about X by a positive angle lowers the mesh's +Z end. The
+    // line is turned about Y before this for east and west, which
+    // carries its +Z end to +X: so its far end is +Z for south and
+    // east, and -Z for north and west.
+    let far = if toward.0 + toward.1 > 0.0 { 1.0 } else { -1.0 };
+    let angle = (rise / 0.5).atan();
+    (
+        Quat::from_rotation_x(-far * angle),
+        1.0 / angle.cos(),
+        rise / 2.0,
+    )
+}
+
 /// Rebuild every tile whose look changed since the last snapshot (Q21):
 /// unknown under the cover, remembered in the cold twin, visible live.
 pub fn sync_tiles(
@@ -761,6 +809,7 @@ pub fn sync_tiles(
     mut colors: ResMut<TeamColors>,
     mut palette: ResMut<Palette>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut ents: ResMut<Entities>,
     mut covers: Query<&mut Visibility, With<FogCover>>,
 ) {
@@ -846,6 +895,7 @@ pub fn sync_tiles(
             &frame,
             &mut palette,
             &mut materials,
+            &mut meshes,
             *p,
             &look,
             &wire_mats,
@@ -866,13 +916,14 @@ const TINT_OVER_SHEET: f32 = 0.014;
 
 /// A tile's tint as it was last drawn: of which view, in which step and
 /// whether dimmed, and where — how high, and tipped to which slope of
-/// the water it lies on.
+/// the water it lies on, or lying as the ground under it lies (Q71).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TintSeen {
     pub view: usize,
     pub tint: Tint,
     pub y: f32,
     pub slope: (i32, i32),
+    pub lie: Lie,
 }
 
 /// A tile's haze as it was last drawn: whether dimmed, and how high its
@@ -922,13 +973,17 @@ fn redraw<S: PartialEq + Copy>(
 
 /// Where a view's tint lies on a tile: over the water sheet where the
 /// tile is wet, tipped as the sheet is, and over the ground and its
-/// paint where it is not.
-fn tint_place(look: &TileLook, water_parts: u32) -> (f32, (i32, i32)) {
+/// paint where it is not, lying as the ground lies.
+fn tint_place(look: &TileLook, water_parts: u32) -> (f32, (i32, i32), Lie) {
     if look.wet && look.terrain == Terrain::Ground {
         let depth = look.water as f32 / water_parts.max(1) as f32 * LEVEL_RISE;
-        (surface_of(look) + depth + TINT_OVER_SHEET, look.slope)
+        (
+            surface_of(look) + depth + TINT_OVER_SHEET,
+            look.slope,
+            Lie::FLAT,
+        )
     } else {
-        (surface_of(look) + TINT_LIFT, (0, 0))
+        (surface_of(look) + TINT_LIFT, (0, 0), look.lie)
     }
 }
 
@@ -966,6 +1021,7 @@ pub fn sync_tints(
     tuning: Res<Tuning>,
     mut palette: ResMut<Palette>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut ents: ResMut<Entities>,
 ) {
     let seen = (driver.0.drawn_stamp(), state.view);
@@ -992,7 +1048,7 @@ pub fn sync_tints(
             let Some(tile) = ents.tiles.get(&p) else {
                 continue;
             };
-            let (y, slope) = tint_place(&tile.look, tuning.parts);
+            let (y, slope, lie) = tint_place(&tile.look, tuning.parts);
             want.insert(
                 p,
                 TintSeen {
@@ -1000,12 +1056,16 @@ pub fn sync_tints(
                     tint,
                     y,
                     slope,
+                    lie,
                 },
             );
         }
     }
     redraw(&mut commands, &mut ents.tints, want, |commands, p, seen| {
-        let (mesh, live) = palette.tint(seen.view, seen.tint)?;
+        let (flat, live) = palette.tint(seen.view, seen.tint)?;
+        // A mesh for each step on each lie, as there is one for each
+        // step on level ground (`crates/render/CLAUDE.md`).
+        let mesh = palette.lay(&mut meshes, Drape::Tint(seen.tint.quad()), seen.lie, &flat);
         let material = if seen.tint.remembered {
             palette.dim(&mut materials, &live)
         } else {
@@ -1070,9 +1130,11 @@ fn spawn_plans(
     frame: &Frame,
     palette: &mut Palette,
     materials: &mut Assets<StandardMaterial>,
+    meshes: &mut Assets<Mesh>,
     p: TilePos,
     top: f32,
     surface: f32,
+    lie: Lie,
     plans: &Plans,
     own_wire: &Handle<StandardMaterial>,
 ) -> Vec<Entity> {
@@ -1102,15 +1164,29 @@ fn spawn_plans(
                     .get(c)
                     .cloned()
                     .unwrap_or_else(|| palette.paint_mats["white"].clone());
-                (
-                    palette.mark_quad.clone(),
-                    palette.solid(materials, &live),
-                    at.with_scale(Vec3::new(PLAN_SCALE, 1.0, PLAN_SCALE)),
-                )
+                // On ground that slopes, the square is made at its size
+                // as the ground lies, and is not scaled.
+                let (mesh, at) = if lie.is_flat() {
+                    (
+                        palette.mark_quad.clone(),
+                        at.with_scale(Vec3::new(PLAN_SCALE, 1.0, PLAN_SCALE)),
+                    )
+                } else {
+                    let flat = palette.mark_quad.clone();
+                    (palette.lay(meshes, Drape::PaintPlan, lie, &flat), at)
+                };
+                (mesh, palette.solid(materials, &live), at)
             }
             // See-through over paint, so a mesh of its own
             // ([`Palette::hatch_quad`]).
-            Plan::Clear => (palette.hatch_quad.clone(), palette.hatch_mat.clone(), at),
+            Plan::Clear => {
+                let flat = palette.hatch_quad.clone();
+                (
+                    palette.lay(meshes, Drape::PaintHatch, lie, &flat),
+                    palette.hatch_mat.clone(),
+                    at,
+                )
+            }
         };
         spawn(mesh, mat, t);
     }
@@ -1214,13 +1290,17 @@ fn spawn_plans(
                 );
             }
             None => {
-                spawn(
+                let (frame_flat, hatch_flat) = (
                     palette.ground_plan_frame.clone(),
+                    palette.ground_hatch_quad.clone(),
+                );
+                spawn(
+                    palette.lay(meshes, Drape::GroundFrame, lie, &frame_flat),
                     palette.ground_plan_mat.clone(),
                     Transform::from_translation(frame.tile_xyz(p, surface + lift)),
                 );
                 spawn(
-                    palette.ground_hatch_quad.clone(),
+                    palette.lay(meshes, Drape::GroundHatch, lie, &hatch_flat),
                     palette.hatch_mat.clone(),
                     Transform::from_translation(frame.tile_xyz(p, surface + lift + 0.02)),
                 );
@@ -1232,13 +1312,19 @@ fn spawn_plans(
         // wire to lay, and the same line hatched for one to take up (Q62).
         // Both lie over paint and may lie over a paint plan's hatch, so
         // each has a mesh of its own (`crates/render/CLAUDE.md`).
-        let (mesh, mat) = match plan {
+        let (layer, flat, mat) = match plan {
             Plan::Set(_) => (
+                Drape::WirePlan,
                 palette.wire_plan_bar.clone(),
                 palette.ghost(materials, own_wire),
             ),
-            Plan::Clear => (palette.wire_hatch_bar.clone(), palette.hatch_mat.clone()),
+            Plan::Clear => (
+                Drape::WireHatch,
+                palette.wire_hatch_bar.clone(),
+                palette.hatch_mat.clone(),
+            ),
         };
+        let mesh = palette.lay(meshes, layer, lie, &flat);
         spawn(
             mesh,
             mat,
@@ -1252,16 +1338,22 @@ fn spawn_plans(
         // it, so that a tile planned for both shows both; and each is a
         // mesh of its own, since it lies over paint and may lie over a
         // wire plan (`crates/render/CLAUDE.md`).
-        let (mesh, mat) = match plan {
+        let (layer, flat, mat) = match plan {
             Plan::Set(_) => {
                 let live = palette.pipe_mat.clone();
                 (
+                    Drape::PipePlan,
                     palette.pipe_plan_bar.clone(),
                     palette.ghost(materials, &live),
                 )
             }
-            Plan::Clear => (palette.pipe_hatch_bar.clone(), palette.hatch_mat.clone()),
+            Plan::Clear => (
+                Drape::PipeHatch,
+                palette.pipe_hatch_bar.clone(),
+                palette.hatch_mat.clone(),
+            ),
         };
+        let mesh = palette.lay(meshes, layer, lie, &flat);
         spawn(
             mesh,
             mat,
@@ -1342,6 +1434,7 @@ pub fn cursor_ghost(
     mut colors: ResMut<TeamColors>,
     mut palette: ResMut<Palette>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut ents: ResMut<Entities>,
     rows: Res<crate::marks::MarkRows>,
 ) {
@@ -1366,14 +1459,17 @@ pub fn cursor_ghost(
         for (p, plans) in &want {
             let top = ents.top(*p);
             let surface = surface_at(&ents, *p);
+            let lie = lie_at(&ents, *p);
             let spawned = spawn_plans(
                 &mut commands,
                 &frame,
                 &mut palette,
                 &mut materials,
+                &mut meshes,
                 *p,
                 top,
                 surface,
+                lie,
                 plans,
                 &own_wire,
             );
@@ -1389,6 +1485,7 @@ fn spawn_tile(
     frame: &Frame,
     palette: &mut Palette,
     materials: &mut Assets<StandardMaterial>,
+    meshes: &mut Assets<Mesh>,
     p: TilePos,
     look: &TileLook,
     wire_mats: &WireMats,
@@ -1431,17 +1528,40 @@ fn spawn_tile(
         Terrain::Ground => (palette.tile_slab.clone(), palette.ground_mat.clone(), 0.0),
     };
     let material = mat(palette, live);
-    out.push(
-        commands
-            .spawn((
-                DespawnOnEnter(Screen::Start),
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                Transform::from_translation(frame.tile_xyz(p, ground + y)),
-            ))
-            .id(),
-    );
-    if look.height > 0 {
+    let lie = look.lie;
+    if lie.is_flat() {
+        out.push(
+            commands
+                .spawn((
+                    DespawnOnEnter(Screen::Start),
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::from_translation(frame.tile_xyz(p, ground + y)),
+                ))
+                .id(),
+        );
+    } else {
+        // Ground that slopes to meet the ground beside it (Q71): its
+        // face as it lies, in the tile's own art, and the earth under
+        // its rim, which is the face a cliff beside it shows.
+        let earth = mat(palette, palette.earth_mat.clone());
+        for (mesh, material) in [
+            (palette.slope(meshes, lie), material),
+            (palette.bank(meshes, lie, look.height), earth),
+        ] {
+            out.push(
+                commands
+                    .spawn((
+                        DespawnOnEnter(Screen::Start),
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF)),
+                    ))
+                    .id(),
+            );
+        }
+    }
+    if look.height > 0 && lie.is_flat() {
         let earth = mat(palette, palette.earth_mat.clone());
         out.push(
             commands
@@ -1493,29 +1613,6 @@ fn spawn_tile(
                         Mesh3d(mesh),
                         MeshMaterial3d(marker.clone()),
                         Transform::from_translation(frame.tile_xyz(p, y)).with_rotation(rotation),
-                    ))
-                    .id(),
-            );
-        }
-    }
-    // A step of one level (Q65): a ramp on this tile against each tile
-    // beside it that stands a level higher. North is -Z, which is how the
-    // wedge is built; a turn about Y points it east, south or west.
-    if look.ramps != 0 {
-        // The ground's own art on its slope, so it reads as ground.
-        let earth = mat(palette, palette.ground_mat.clone());
-        for (bit, turn) in [0.0, -FRAC_PI_2, PI, FRAC_PI_2].into_iter().enumerate() {
-            if look.ramps & (1 << bit) == 0 {
-                continue;
-            }
-            out.push(
-                commands
-                    .spawn((
-                        DespawnOnEnter(Screen::Start),
-                        Mesh3d(palette.ramp_wedge.clone()),
-                        MeshMaterial3d(earth.clone()),
-                        Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF))
-                            .with_rotation(Quat::from_rotation_y(turn)),
                     ))
                     .id(),
             );
@@ -1577,7 +1674,7 @@ fn spawn_tile(
             commands
                 .spawn((
                     DespawnOnEnter(Screen::Start),
-                    Mesh3d(palette.mark_quad.clone()),
+                    Mesh3d(palette.lay(meshes, Drape::Paint, lie, &palette.mark_quad.clone())),
                     MeshMaterial3d(material),
                     Transform::from_translation(frame.tile_xyz(p, surface + MARK_HALF + 0.005)),
                 ))
@@ -1608,7 +1705,8 @@ fn spawn_tile(
         };
         let material = mat(palette, if w.dim { off.clone() } else { on.clone() });
         let lane = wire_lane(w.team);
-        let centre = frame.tile_xyz(p, surface + WIRE_LIFT) + Vec3::new(lane, 0.0, lane);
+        let centre = frame.tile_xyz(p, surface + WIRE_LIFT + lie.rise(lane, lane))
+            + Vec3::new(lane, 0.0, lane);
         let mut piece = |mesh: Handle<Mesh>, t: Transform| {
             out.push(
                 commands
@@ -1639,10 +1737,13 @@ fn spawn_tile(
             } else {
                 Quat::IDENTITY
             };
+            // Along the ground, where that slopes to the tile's edge.
+            let (tip, stretch, lift) = line_lie(lie, lane, (dx, dz));
             piece(
                 palette.wire_line.clone(),
-                Transform::from_translation(centre + Vec3::new(dx * 0.25, 0.0, dz * 0.25))
-                    .with_rotation(turn),
+                Transform::from_translation(centre + Vec3::new(dx * 0.25, lift, dz * 0.25))
+                    .with_rotation(turn * tip)
+                    .with_scale(Vec3::new(1.0, 1.0, stretch)),
             );
         }
     }
@@ -1659,7 +1760,8 @@ fn spawn_tile(
         };
         let material = mat(palette, live);
         let lane = pipe_lane(w.team);
-        let centre = frame.tile_xyz(p, surface + PIPE_LIFT) + Vec3::new(lane, 0.0, lane);
+        let centre = frame.tile_xyz(p, surface + PIPE_LIFT + lie.rise(lane, lane))
+            + Vec3::new(lane, 0.0, lane);
         let mut piece = |mesh: Handle<Mesh>, t: Transform| {
             out.push(
                 commands
@@ -1688,16 +1790,19 @@ fn spawn_tile(
             } else {
                 Quat::IDENTITY
             };
+            // Along the ground, where that slopes to the tile's edge.
+            let (tip, stretch, lift) = line_lie(lie, lane, (dx, dz));
             piece(
                 palette.pipe_line.clone(),
-                Transform::from_translation(centre + Vec3::new(dx * 0.25, 0.0, dz * 0.25))
-                    .with_rotation(turn),
+                Transform::from_translation(centre + Vec3::new(dx * 0.25, lift, dz * 0.25))
+                    .with_rotation(turn * tip)
+                    .with_scale(Vec3::new(1.0, 1.0, stretch)),
             );
         }
     }
     if let Some(plans) = &look.plans {
         out.extend(spawn_plans(
-            commands, frame, palette, materials, p, top, surface, plans, own_wire,
+            commands, frame, palette, materials, meshes, p, top, surface, lie, plans, own_wire,
         ));
     }
     out
@@ -3367,22 +3472,40 @@ pub fn markers(
     driver: NonSend<DriverResource>,
     frame: Res<Frame>,
     ents: Res<Entities>,
-    mut hover: Query<(&mut Transform, &mut Visibility), (With<HoverMarker>, Without<SelectMarker>)>,
+    mut palette: ResMut<Palette>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut hover: Query<
+        (&mut Transform, &mut Visibility, &mut Mesh3d),
+        (With<HoverMarker>, Without<SelectMarker>),
+    >,
     mut select: Query<
-        (&mut Transform, &mut Visibility),
+        (&mut Transform, &mut Visibility, &mut Mesh3d),
         (With<SelectMarker>, Without<HoverMarker>),
     >,
 ) {
-    if let Ok((mut t, mut v)) = hover.single_mut() {
+    // Each lies as the ground of its tile does (Q71), in a mesh of its
+    // own on every lie as on level ground.
+    let mut lay = |layer: Drape, p: TilePos, mesh: &mut Mesh3d| {
+        let flat = match layer {
+            Drape::Hover => palette.hover_quad.clone(),
+            _ => palette.select_quad.clone(),
+        };
+        let want = palette.lay(&mut meshes, layer, lie_at(&ents, p), &flat);
+        if mesh.0 != want {
+            mesh.0 = want;
+        }
+    };
+    if let Ok((mut t, mut v, mut mesh)) = hover.single_mut() {
         match state.hover {
             Some(p) => {
                 t.translation = frame.tile_xyz(p, surface_at(&ents, p) + MARK_HALF + 0.04);
+                lay(Drape::Hover, p, &mut mesh);
                 *v = Visibility::Inherited;
             }
             None => *v = Visibility::Hidden,
         }
     }
-    if let Ok((mut t, mut v)) = select.single_mut() {
+    if let Ok((mut t, mut v, mut mesh)) = select.single_mut() {
         let at = state
             .selected
             .and_then(|id| machine(driver.0.drawn(), id))
@@ -3390,6 +3513,7 @@ pub fn markers(
         match at {
             Some(p) => {
                 t.translation = frame.tile_xyz(p, surface_at(&ents, p) + MARK_HALF + 0.045);
+                lay(Drape::Select, p, &mut mesh);
                 *v = Visibility::Inherited;
             }
             None => *v = Visibility::Hidden,
@@ -3797,7 +3921,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ramp_stands_against_each_tile_a_level_higher() {
+    fn ground_slopes_to_meet_the_ground_a_step_from_it() {
         // North a level up, east two up, south level, west a level down.
         let mut tiles = vec![
             ((0, 0), ground(4, 0)),
@@ -3806,23 +3930,24 @@ mod tests {
             ((0, -1), ground(4, 0)),
             ((-1, 0), ground(3, 0)),
         ];
-        assert_eq!(look(&tiles).ramps, 0b0001, "north alone is a step up");
-        // A tile the team has not seen, and rock, take no ramp.
+        // Half a level up to the north side and half down to the west;
+        // the east is a cliff, and its side stays where it is.
+        let rim = look(&tiles).lie.0;
+        assert_eq!((rim[0], rim[2], rim[4], rim[6]), (6, 0, 0, -6));
+        // A tile the team has not seen, and rock, are not sloped to.
         tiles[1].1.state = TileState::Unknown;
-        assert_eq!(look(&tiles).ramps, 0);
+        assert_eq!(look(&tiles).lie.0[0], 0);
         tiles[1].1.state = TileState::Remembered;
-        assert_eq!(look(&tiles).ramps, 0b0001);
+        assert_eq!(look(&tiles).lie.0[0], 6);
         tiles[1].1.terrain = Terrain::Rock;
-        assert_eq!(look(&tiles).ramps, 0);
-        // West and south a level up as well as north.
-        let all = vec![
-            ((0, 0), ground(2, 0)),
-            ((0, 1), ground(3, 0)),
-            ((1, 0), ground(3, 0)),
-            ((0, -1), ground(3, 0)),
-            ((-1, 0), ground(3, 0)),
-        ];
-        assert_eq!(look(&all).ramps, 0b1111);
+        assert_eq!(look(&tiles).lie.0[0], 0);
+        // Level ground is flat, and so is rock whatever stands by it.
+        let level = vec![((0, 0), ground(2, 0)), ((0, 1), ground(2, 0))];
+        assert!(look(&level).lie.is_flat());
+        let mut rock = vec![((0, 0), ground(2, 0)), ((0, 1), ground(3, 0))];
+        assert!(!look(&rock).lie.is_flat());
+        rock[0].1.terrain = Terrain::Rock;
+        assert!(look(&rock).lie.is_flat());
     }
 
     #[test]
@@ -3862,6 +3987,40 @@ mod tests {
     /// A view's tint (Q70) lies over the ground and the paint on it and
     /// under what is drawn over a view as over the plain map; on a wet
     /// tile it lies on the water, tipped as the sheet is.
+    /// A wire's line from the centre to an edge lies on ground that
+    /// slopes: its near end at the centre and its far end on the rim,
+    /// whichever edge it runs to and whichever way the ground goes.
+    #[test]
+    fn a_line_to_the_edge_follows_the_ground() {
+        // Up half a level to the north and the east, down to the south
+        // and the west.
+        let lie = Lie([6, 6, 6, 0, -6, -6, -6, 0]);
+        for (dx, dz) in [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)] {
+            let (tip, stretch, lift) = line_lie(lie, 0.0, (dx, dz));
+            let turn = if dx != 0.0 {
+                Quat::from_rotation_y(FRAC_PI_2)
+            } else {
+                Quat::IDENTITY
+            };
+            let at = Transform::from_translation(Vec3::new(dx * 0.25, lift, dz * 0.25))
+                .with_rotation(turn * tip)
+                .with_scale(Vec3::new(1.0, 1.0, stretch));
+            // The mesh runs from -0.25 to 0.25 along Z.
+            let ends = [-0.25, 0.25].map(|z| at.transform_point(Vec3::new(0.0, 0.0, z)));
+            let (near, far) = if ends[0].length() < ends[1].length() {
+                (ends[0], ends[1])
+            } else {
+                (ends[1], ends[0])
+            };
+            assert!(near.length() < 1e-5, "{dx},{dz}: {near}");
+            let want = Vec3::new(dx * 0.5, lie.rise(dx * 0.5, dz * 0.5), dz * 0.5);
+            assert!((far - want).length() < 1e-5, "{dx},{dz}: {far} for {want}");
+        }
+        // On level ground it is not tipped, stretched or lifted.
+        let (tip, stretch, lift) = line_lie(Lie::FLAT, 0.1, (1.0, 0.0));
+        assert_eq!((tip, stretch, lift), (Quat::IDENTITY, 1.0, 0.0));
+    }
+
     #[test]
     fn a_tint_lies_over_paint_and_water_and_under_wires_and_plans() {
         // Paint is a slab [`MARK_HALF`] thick about a middle 0.005 over
@@ -3877,8 +4036,12 @@ mod tests {
         let dry = look(&[((0, 0), ground(4, 0))]);
         assert_eq!(
             tint_place(&dry, 100),
-            (surface_of(&dry) + TINT_LIFT, (0, 0))
+            (surface_of(&dry) + TINT_LIFT, (0, 0), Lie::FLAT)
         );
+        // On a slope it lies as the ground does.
+        let slope = look(&[((0, 0), ground(4, 0)), ((0, 1), ground(5, 0))]);
+        assert_eq!(tint_place(&slope, 100).2, slope.lie);
+        assert!(!slope.lie.is_flat());
         let damp = look(&[((0, 0), ground(4, 5))]);
         assert_eq!(tint_place(&damp, 100).0, surface_of(&damp) + TINT_LIFT);
         // A wet tile: over the sheet at the water's surface, however
@@ -3888,7 +4051,8 @@ mod tests {
             ((1, 0), ground(4, 70)),
             ((-1, 0), ground(4, 40)),
         ]);
-        let (y, slope) = tint_place(&stream, 100);
+        let (y, slope, lie) = tint_place(&stream, 100);
+        assert!(lie.is_flat(), "a tint on water lies on the sheet");
         let sheet = surface_of(&stream) + 0.5 * LEVEL_RISE;
         assert!((y - sheet - TINT_OVER_SHEET).abs() < 1e-6);
         assert_eq!(slope, stream.slope);

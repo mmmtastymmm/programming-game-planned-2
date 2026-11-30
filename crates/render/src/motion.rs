@@ -1,6 +1,6 @@
 //! A bot's motion on the map (`docs/03`, Moving; Q65; T46): where a body
 //! is drawn between two snapshots, so that a move is seen to take the
-//! ticks it takes, a step rides its ramp, a drop goes out over the edge
+//! ticks it takes, a step rides its slope, a drop goes out over the edge
 //! and then down, a bonk lunges and comes back, and the bot it shoves is
 //! knocked a tile on. Plain Rust on numbers, so it is tested headless;
 //! `view.rs`'s `interpolate` is the Bevy half, and nothing here is read
@@ -14,7 +14,6 @@
 //! side of a tick, with no memory of its own: a seek, a pause, a fork's
 //! stop in the middle of a tick and a replay all draw the same.
 
-use crate::palette::RAMP_RUN;
 use sim::TilePos;
 use sim::snapshot::MachineSnapshot;
 use std::f32::consts::PI;
@@ -298,20 +297,12 @@ impl Spot {
 
 /// The height of the ground under a body `u` of the way from the centre of
 /// a tile whose top is `from` to the centre of the next, whose top is `to`
-/// — a step, not a drop. The ramp at a step lies on the lower tile, its
-/// toe [`RAMP_RUN`] out from the edge between the two and its high edge on
-/// it (`palette::ramp_mesh`), so the body is level to the toe, rides the
-/// ramp to the edge, and is level again on the higher tile.
+/// — a step, not a drop. Two tiles a step apart are one slope from the
+/// centre of the one to the centre of the other (Q71; `crate::lie`), so
+/// the body rises evenly all the way, and is halfway up at the edge
+/// between them.
 pub fn step_top(from: f32, to: f32, u: f32) -> f32 {
-    let u = u.clamp(0.0, 1.0);
-    // Measured from the lower tile's centre toward the higher.
-    let (low, high, x) = if to >= from {
-        (from, to, u)
-    } else {
-        (to, from, 1.0 - u)
-    };
-    let toe = 0.5 - RAMP_RUN;
-    low + (high - low) * ((x - toe) / RAMP_RUN).clamp(0.0, 1.0)
+    from + (to - from) * u.clamp(0.0, 1.0)
 }
 
 /// How much of a fall's time takes the body from its tile's centre to the
@@ -560,23 +551,17 @@ mod tests {
         assert_eq!(leg(Some(rest(0, 0)), rest(0, 0), false).heading(), None);
     }
 
-    // -------------------------------------------------------- a ramp ---
+    // ------------------------------------------------------- a slope ---
 
     #[test]
-    fn a_step_up_rides_the_ramp() {
+    fn a_step_up_rides_the_slope() {
         let (low, high) = (2.0 * LEVEL_RISE, 3.0 * LEVEL_RISE);
-        let toe = 0.5 - RAMP_RUN;
-        // Level on the lower tile to the ramp's toe.
+        // From the lower tile's centre to the higher's, rising evenly:
+        // halfway up at the edge between the tiles.
         assert!(near(step_top(low, high, 0.0), low));
-        assert!(near(step_top(low, high, toe), low));
-        // On the ramp: halfway along it, half a level up.
-        assert!(near(
-            step_top(low, high, toe + RAMP_RUN / 2.0),
-            low + LEVEL_RISE / 2.0
-        ));
-        // At the top by the edge between the tiles, and level from there.
-        assert!(near(step_top(low, high, 0.5), high));
-        assert!(near(step_top(low, high, 0.75), high));
+        assert!(near(step_top(low, high, 0.25), low + LEVEL_RISE / 4.0));
+        assert!(near(step_top(low, high, 0.5), low + LEVEL_RISE / 2.0));
+        assert!(near(step_top(low, high, 0.75), high - LEVEL_RISE / 4.0));
         assert!(near(step_top(low, high, 1.0), high));
         // Never under the lower tile nor over the higher, and never
         // downhill on the way up.
@@ -589,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_step_down_rides_the_same_ramp_the_other_way() {
+    fn a_step_down_rides_the_same_slope_the_other_way() {
         let (low, high) = (LEVEL_RISE, 2.0 * LEVEL_RISE);
         for i in 0..=20 {
             let u = i as f32 / 20.0;
@@ -600,14 +585,14 @@ mod tests {
     }
 
     #[test]
-    fn a_move_up_a_level_is_drawn_on_the_ramp() {
+    fn a_move_up_a_level_is_drawn_on_the_slope() {
         // Two ticks up a step: by the end of the first the body is at the
-        // edge between the tiles, and at the top of the ramp.
+        // edge between the tiles, and halfway up.
         let (low, high) = (0.0, LEVEL_RISE);
         let first = leg(Some(rest(0, 0)), moving((0, 0), (1, 0), 2, 1), false);
         let spot = first.spot(1.0, low, high, DROP, HALF);
-        assert!(near(spot.along, 0.5) && near(spot.top, high));
-        // A quarter of the way it is on the ramp, between the two.
+        assert!(near(spot.along, 0.5) && near(spot.top, (low + high) / 2.0));
+        // A quarter of the way it is on the slope, between the two.
         let spot = first.spot(0.5, low, high, DROP, HALF);
         assert!(spot.top > low && spot.top < high);
         assert_eq!((spot.hop, spot.tilt), (0.0, 0.0));
@@ -652,10 +637,10 @@ mod tests {
             let spot = drop.spot(f, from, to, DROP, HALF);
             assert_eq!((spot.along, spot.top), fall(from, to, HALF, f));
         }
-        // One level down is a step, and rides the ramp: at the edge it is
-        // still at the top.
+        // One level down is a step, and rides the slope: at the edge it
+        // is halfway down.
         let step = drop.spot(0.5, from, from - LEVEL_RISE, DROP, HALF);
-        assert!(near(step.along, 0.5) && near(step.top, from));
+        assert!(near(step.along, 0.5) && near(step.top, from - LEVEL_RISE / 2.0));
         // A fall of more than one tick is the same path, a part a tick.
         let first = leg(Some(rest(0, 0)), moving((0, 0), (1, 0), 2, 1), false);
         let spot = first.spot(1.0, from, to, DROP, HALF);
@@ -945,7 +930,7 @@ start = [4, -1]
     }
 
     #[test]
-    fn the_sims_own_climb_and_fall_are_drawn_on_the_ramp_and_off_the_cliff() {
+    fn the_sims_own_climb_and_fall_are_drawn_on_the_slope_and_off_the_cliff() {
         // Along the middle row: up a level onto x = -1, level to x = 1,
         // and off a drop of three onto x = 2.
         let (ids, snaps) = run(&[(0, (-4, 0))], &[(0, EAST)], 12);
@@ -959,10 +944,11 @@ start = [4, -1]
                 let (x, _, y) = drawn(&snaps, bot, t, i as f32 / 40.0);
                 if x <= -2.0 {
                     assert!(near(y, low), "at {x} the body is at {y}");
-                } else if x < -1.5 {
-                    // The ramp lies on the lower tile, up to the edge
-                    // between the two.
-                    assert!(y >= low - 1e-5 && y <= high + 1e-5);
+                } else if x < -1.0 {
+                    // One slope from the lower tile's centre to the
+                    // higher's.
+                    let on = low + (x + 2.0) * (high - low);
+                    assert!((y - on).abs() < 1e-3, "at {x} the body is at {y}");
                     climbed |= y > low + 0.01 && y < high - 0.01;
                 } else if x <= 1.5 + HALF {
                     // On the high ground, and past its edge until the
@@ -974,7 +960,7 @@ start = [4, -1]
                 }
             }
         }
-        assert!(climbed, "it was never seen on the ramp");
+        assert!(climbed, "it was never seen on the slope");
         assert!(fell, "it was never seen in the air");
         let end = drawn(&snaps, bot, snaps.len() - 1, 1.0);
         assert!(end.0 >= 2.0 && near(end.2, floor), "it landed: {end:?}");

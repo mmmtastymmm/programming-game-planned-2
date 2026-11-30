@@ -77,9 +77,15 @@
   a clear on a tile holding the team's wire plan withdraws it, as any clear
   does.
 - **Height and water show on the map, and the strip plans the ground
-  (Q65, amending Q37).** A tile is drawn at its height, so higher ground
-  stands above lower, a step of one level is drawn as a small ramp between
-  the two tiles, and a cliff shows its face. Water is a see-through
+  (Q65, amending Q37, as Q71 amended).** A tile is drawn at its height,
+  so higher ground stands above lower. Two tiles of ground a step apart
+  are drawn as one slope from the middle of the lower to the middle of
+  the higher, each rising or falling to meet the other halfway, so
+  ground a bot can walk reads as one surface (Q71); ground further
+  apart than a step is a cliff and shows its face, rock stands as a
+  block, and the ground under a building is level. What lies flat on a
+  tile lies as its ground does, and a bot walking a step rises evenly
+  from one tile to the next. Water is a see-through
   sheet at its surface over each wet tile, so moving water shows its
   slope; damp ground is only a darker tint; a spring and a sink are each
   marked on their tile. The strip gains a

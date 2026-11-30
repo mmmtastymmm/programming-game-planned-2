@@ -45,6 +45,7 @@ pub mod hover;
 pub mod input;
 pub mod launch;
 pub mod layout;
+pub mod lie;
 pub mod marks;
 pub mod motion;
 pub mod outlines;
