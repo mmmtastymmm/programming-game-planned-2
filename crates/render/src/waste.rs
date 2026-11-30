@@ -132,11 +132,11 @@ pub fn rise(foot: f32, brim: f32, full: f32) -> (f32, f32) {
     (height, foot + height / 2.0)
 }
 
-/// Whether an incinerator is drawn burning (`docs/10`, The four
-/// buildings): in any tick its store holds at least its model's
-/// `burn_rate` of waste, and never flooded. It is no field of the record.
-pub fn burning(r: &MachineRecord, burn_rate: Num) -> bool {
-    r.model == Model::Incinerator && burn_rate > Num::ZERO && !r.flooded && stored(r) >= burn_rate
+/// Whether a building's fire is drawn (`docs/10`, The four buildings;
+/// `docs/11`): its record's `burning`, which is whether it burned waste
+/// in the last power step. Never a bot, which has no such attribute.
+pub fn burning(r: &MachineRecord) -> bool {
+    r.burning == Some(true)
 }
 
 /// Whether a building carries the clogged mark, and the fouled one
@@ -379,19 +379,24 @@ mod tests {
         assert!(full.radius * 1.21 < 0.38, "inside the tray's walls");
     }
 
+    /// The fire follows the record's `burning` and nothing else: not
+    /// what the store holds now, which is what the next power step may
+    /// burn and not what the last one did.
     #[test]
-    fn an_incinerator_burns_while_its_store_holds_a_ticks_worth() {
-        let rate = num("0.1");
-        assert!(burning(&building(Model::Incinerator, "0.1"), rate));
-        assert!(burning(&building(Model::Incinerator, "40"), rate));
-        assert!(!burning(&building(Model::Incinerator, "0.09"), rate));
-        assert!(!burning(&building(Model::Incinerator, "0"), rate));
-        // A flooded one burns nothing, and no other model burns.
-        let mut flooded = building(Model::Incinerator, "40");
-        flooded.flooded = true;
-        assert!(!burning(&flooded, rate));
-        assert!(!burning(&building(Model::Landfill, "40"), rate));
-        assert!(!burning(&building(Model::Incinerator, "40"), Num::ZERO));
+    fn an_incinerators_fire_follows_its_records_burning() {
+        let mut full = building(Model::Incinerator, "40");
+        assert!(!burning(&full), "filled since the last power step");
+        full.burning = Some(true);
+        assert!(burning(&full));
+        let mut empty = building(Model::Incinerator, "0");
+        empty.burning = Some(true);
+        assert!(burning(&empty), "it burned the last of it this tick");
+        empty.burning = Some(false);
+        assert!(!burning(&empty));
+        // A bot has no such attribute.
+        let mut bot = full.clone();
+        (bot.model, bot.burning) = (Model::Bot, None);
+        assert!(!burning(&bot));
     }
 
     #[test]

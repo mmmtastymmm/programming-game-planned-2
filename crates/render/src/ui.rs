@@ -5,6 +5,7 @@
 //! the player, its layout remembered beside the programs. Every button
 //! becomes a command the renderer submits and forgets.
 
+use crate::air;
 use crate::app::{DriverResource, Screen, Tool, ViewState};
 use crate::debugger;
 use crate::editor;
@@ -689,6 +690,12 @@ fn inspector(
                         for line in waste::machine_lines(r, most, tank, tuning.grains) {
                             ui.label(line);
                         }
+                        // Whether a building that burns waste is
+                        // burning (Q70).
+                        let burns = tuning.burn_rate_of(r.model) > lang::Num::ZERO;
+                        for line in air::machine_lines(r, burns) {
+                            ui.label(line);
+                        }
                         match r.busy {
                             Some(b) => ui.label(format!("busy: {b} ({})", r.progress)),
                             None => ui.label("idle"),
@@ -787,6 +794,11 @@ fn inspector(
                             // The waste lying on it and the dirt in
                             // its water (Q69).
                             for line in waste::tile_lines(mem, tuning.grains) {
+                                ui.small(line);
+                            }
+                            // The smog on it, and whether it would
+                            // harm a bot (Q70).
+                            for line in air::tile_lines(mem, tuning.smog_harm) {
                                 ui.small(line);
                             }
                             if let Some(dep) = &mem.deposit {
