@@ -3,6 +3,7 @@
 //! Ported from the predecessor's `palette.rs`; nothing here is read back
 //! by the sim.
 
+use crate::views::{self, QUADS, STEPS, Tint, VIEWS};
 use crate::waste::{MARK_SIDE, MURK_STEPS, Mark};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -166,6 +167,10 @@ pub const WASTE_COLOR: Color = Color::srgb(0.36, 0.32, 0.04);
 /// that the bed of a fouled lake is lost under it.
 pub const WATER_COLOR: Color = Color::srgba(0.2, 0.5, 0.85, 0.6);
 pub const MURK_COLOR: Color = Color::srgba(0.24, 0.17, 0.03, 0.94);
+
+/// The side of the quad a view's tint is drawn on (Q70): the tile's own
+/// slab's, so that the grid still shows between two tints.
+pub const TINT_SIDE: f32 = 0.96;
 
 /// The sheet's color at each murk between the two: out of water's blue
 /// by way of a dull teal and a dark olive, darker at every step. A
@@ -1016,6 +1021,15 @@ pub struct Palette {
     pub ground_hatch_quad: Handle<Mesh>,
     /// The ramp at a step of one level ([`ramp_mesh`]).
     pub ramp_wedge: Handle<Mesh>,
+    /// The tint a view of the map lays over a tile (Q70), a flat quad
+    /// facing up: a copy for each step of the ramp, and another for
+    /// each step on a remembered tile ([`Tint::quad`]). See-through,
+    /// over the water sheet and paint and under plans and markers, so
+    /// none is shared with any other layer; and two tints can lie one
+    /// over the other on the screen, where a tile stands above another,
+    /// so two that differ in material differ in mesh
+    /// (`crates/render/CLAUDE.md`).
+    pub tint_quads: Vec<Handle<Mesh>>,
 
     pub ground_mat: Handle<StandardMaterial>,
     /// Ground with water on it (Q65): the same art, darker. Animated
@@ -1122,6 +1136,11 @@ pub struct Palette {
     pub ground_plan_mat: Handle<StandardMaterial>,
     /// The earth a plan to raise a tile would add: earth, see-through.
     pub ground_ghost_mat: Handle<StandardMaterial>,
+    /// Each view's ramp (Q70): for each entry of [`VIEWS`], in its
+    /// order, a material for each step, the first the low end. Unlit,
+    /// so that a tint is the key's color in shade and in sun; a
+    /// remembered tile's is its memory twin ([`Palette::dim`]).
+    pub tint_mats: Vec<Vec<Handle<StandardMaterial>>>,
 }
 
 impl Palette {
@@ -1308,6 +1327,9 @@ impl Palette {
             ground_plan_block: meshes.add(Cuboid::new(0.8, 1.0, 0.8)),
             ground_hatch_quad: meshes.add(Cuboid::new(0.8, 2.0 * MARK_HALF, 0.8)),
             ramp_wedge: meshes.add(ramp_mesh()),
+            tint_quads: (0..QUADS)
+                .map(|_| meshes.add(Plane3d::default().mesh().size(TINT_SIDE, TINT_SIDE)))
+                .collect(),
             ground_mat: tex(materials, ground_frames[0].clone(), 0.95),
             damp_mat: {
                 let mut m = StandardMaterial::from(Color::srgb(0.55, 0.6, 0.7));
@@ -1516,10 +1538,36 @@ impl Palette {
                 cull_mode: None,
                 ..default()
             }),
+            tint_mats: VIEWS
+                .iter()
+                .map(|view| {
+                    (1..=STEPS)
+                        .map(|step| {
+                            let [r, g, b, a] = views::color(view, step);
+                            plain(materials, Color::srgba(r, g, b, a), true)
+                        })
+                        .collect()
+                })
+                .collect(),
             dim: HashMap::new(),
             ghosts: HashMap::new(),
             solids: HashMap::new(),
         }
+    }
+
+    /// What a view's tint on a tile is drawn with (Q70): the mesh of
+    /// its step and state, and the live material of its step, whose
+    /// memory twin a remembered tile takes. `view` is the entry's place
+    /// in [`VIEWS`].
+    pub fn tint(
+        &self,
+        view: usize,
+        tint: Tint,
+    ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
+        let step = usize::from(tint.step.clamp(1, STEPS)) - 1;
+        let mesh = self.tint_quads.get(tint.quad())?;
+        let mat = self.tint_mats.get(view)?.get(step)?;
+        Some((mesh.clone(), mat.clone()))
     }
 
     /// The sheet a tile's water is drawn as at a murk

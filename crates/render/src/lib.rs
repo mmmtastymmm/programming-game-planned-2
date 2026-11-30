@@ -54,6 +54,7 @@ pub mod programs;
 pub mod screens;
 pub mod ui;
 pub mod view;
+pub mod views;
 pub mod waste;
 pub mod water;
 pub mod whatif;

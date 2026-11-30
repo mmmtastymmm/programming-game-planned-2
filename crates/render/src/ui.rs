@@ -15,6 +15,7 @@ use crate::outlines::TeamColors;
 use crate::palette::{Frame, Interface, paint_color};
 use crate::power;
 use crate::view::{self, Entities};
+use crate::views::{self, Shown};
 use crate::waste;
 use crate::water;
 use bevy::prelude::*;
@@ -395,6 +396,12 @@ pub fn panels(
         }
     }
 
+    // The key of the view in use (Q70), beside the map.
+    if let (Some(view), Some(ends)) = (state.view.view(), ents.view_ends) {
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        view_key(&painter, screen, view, ends, &tuning);
+    }
+
     // A changed layout is saved once a second, never on every drag frame.
     let now = time.elapsed_secs();
     if state.layout_dirty
@@ -423,9 +430,11 @@ fn tools(ui: &mut egui::Ui, driver: &mut DriverResource, state: &mut ViewState, 
     }
     if d.is_replay() {
         // A replay sends no command (`docs/07`, The match): the mark
-        // tools and resign are not offered, and none stays armed.
+        // tools and resign are not offered, and none stays armed. The
+        // views are, since a view sends none.
         state.tool = Tool::Select;
         ui.small("a replay sends no command: no marks, no resign");
+        view_row(ui, state);
         ui.separator();
         camera_help(ui);
         ui.small("-/=: the replay's pace · the time bar seeks");
@@ -485,6 +494,9 @@ fn tools(ui: &mut egui::Ui, driver: &mut DriverResource, state: &mut ViewState, 
             });
         });
     }
+    // The views (Q70) are no mark tool: they are offered on a fork's
+    // map too.
+    view_row(ui, state);
     if !resting {
         ui.small("drag: mark every tile crossed · Shift+drag: fill a rectangle");
         ui.small("clear on a tile you planned withdraws the plan");
@@ -499,10 +511,129 @@ fn tools(ui: &mut egui::Ui, driver: &mut DriverResource, state: &mut ViewState, 
     ui.small("-/=: speed");
 }
 
+/// The views of the map (`docs/07`, Views; Q70), as a row of the strip:
+/// `V` steps through them and a click picks one. The view is the
+/// renderer's own and sends no command.
+fn view_row(ui: &mut egui::Ui, state: &mut ViewState) {
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(STRIP_HEAD, 0.0),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.set_min_width(STRIP_HEAD);
+                let head = egui::RichText::new("V view").strong();
+                // The head steps to the next view, as `V` does.
+                if ui.selectable_label(false, head).clicked() {
+                    state.show(state.view.next());
+                }
+            },
+        );
+        ui.vertical(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                for shown in Shown::all() {
+                    if ui
+                        .selectable_label(state.view == shown, shown.name())
+                        .clicked()
+                    {
+                        state.show(shown);
+                    }
+                }
+            });
+        });
+    });
+}
+
+/// The key's width and height beside the map, and its margin.
+const KEY_SIZE: egui::Vec2 = egui::vec2(260.0, 62.0);
+const KEY_MARGIN: f32 = 8.0;
+
+fn color32([r, g, b, a]: views::Rgba) -> egui::Color32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    egui::Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
+}
+
+/// The key of the view in use (`docs/07`, Views; Q70), beside the map at
+/// the foot of `screen` on the right: the view's name and what its
+/// amounts are, the ramp a step at a time, the amounts at its ends
+/// ([`views::key`]), and a tick at its notch. Painted under the windows,
+/// as the map's labels are, so that it takes no click from the map.
+fn view_key(
+    painter: &egui::Painter,
+    screen: egui::Rect,
+    view: &views::View,
+    ends: (u64, u64),
+    tuning: &view::Tuning,
+) {
+    let key = views::key(view, ends, tuning);
+    let rect = egui::Rect::from_min_size(screen.max - KEY_SIZE - egui::vec2(10.0, 10.0), KEY_SIZE);
+    let white = egui::Color32::from_gray(235);
+    painter.rect_filled(
+        rect,
+        4.0,
+        egui::Color32::from_rgba_unmultiplied(12, 14, 20, 225),
+    );
+    let inner = rect.shrink(KEY_MARGIN);
+    painter.text(
+        inner.left_top(),
+        egui::Align2::LEFT_TOP,
+        &key.title,
+        egui::FontId::proportional(13.0),
+        white,
+    );
+    // The ramp: a swatch a step, over the ground's own green, so that a
+    // step looks on the key as it does on the grass.
+    let ramp = egui::Rect::from_min_max(
+        egui::pos2(inner.min.x, inner.min.y + 18.0),
+        egui::pos2(inner.max.x, inner.min.y + 31.0),
+    );
+    painter.rect_filled(ramp, 0.0, egui::Color32::from_rgb(70, 110, 60));
+    let wide = ramp.width() / f32::from(views::STEPS);
+    for step in 1..=views::STEPS {
+        let left = ramp.min.x + wide * f32::from(step - 1);
+        let swatch = egui::Rect::from_min_max(
+            egui::pos2(left, ramp.min.y),
+            egui::pos2(left + wide, ramp.max.y),
+        );
+        painter.rect_filled(swatch, 0.0, color32(views::color(view, step)));
+    }
+    let small = egui::FontId::proportional(11.0);
+    painter.text(
+        egui::pos2(ramp.min.x, ramp.max.y + 2.0),
+        egui::Align2::LEFT_TOP,
+        &key.low,
+        small.clone(),
+        white,
+    );
+    painter.text(
+        egui::pos2(ramp.max.x, ramp.max.y + 2.0),
+        egui::Align2::RIGHT_TOP,
+        &key.high,
+        small.clone(),
+        white,
+    );
+    if let Some((along, label)) = &key.notch {
+        let x = ramp.min.x + ramp.width() * along.clamp(0.0, 1.0);
+        painter.line_segment(
+            [
+                egui::pos2(x, ramp.min.y - 3.0),
+                egui::pos2(x, ramp.max.y + 3.0),
+            ],
+            egui::Stroke::new(2.0, white),
+        );
+        painter.text(
+            inner.right_top(),
+            egui::Align2::RIGHT_TOP,
+            label,
+            small,
+            white,
+        );
+    }
+}
+
 fn camera_help(ui: &mut egui::Ui) {
     ui.small("left drag / middle / Shift+right: pan (unarmed)");
     ui.small("right drag: orbit · wheel: zoom");
-    ui.small("WASD: pan · L: log");
+    ui.small("WASD: pan · L: log · V: the next view");
 }
 
 fn inspector(

@@ -76,9 +76,19 @@ pub fn murk(dirt: u32, water: u32, grains: u32, parts: u32) -> u8 {
     if dirt == 0 || water == 0 {
         return 0;
     }
-    let strength = u128::from(dirt) * u128::from(parts.max(1)) * 1000
-        / (u128::from(grains.max(1)) * u128::from(water));
+    let strength = strength(dirt, water, grains, parts);
     1 + MURK_FROM.iter().filter(|from| strength >= **from).count() as u8
+}
+
+/// How strong the dirt in a tile's water is, in thousandths of a unit of
+/// waste to a level of water, rounded down: what [`murk`] goes by, and
+/// the map's `dirt` view ([`crate::views`]). Nothing for dry ground.
+pub fn strength(dirt: u32, water: u32, grains: u32, parts: u32) -> u128 {
+    if water == 0 {
+        return 0;
+    }
+    u128::from(dirt) * u128::from(parts.max(1)) * 1000
+        / (u128::from(grains.max(1)) * u128::from(water))
 }
 
 /// The waste in a building's store; none in a bot's record, which has a

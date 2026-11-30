@@ -11,6 +11,7 @@ use crate::layout::Layout;
 use crate::marks::MarkRows;
 use crate::palette::{CLEAR, Interface};
 use crate::screens::{self, StartScreen};
+use crate::views::Shown;
 use crate::{input, ui, view};
 use bevy::prelude::*;
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
@@ -78,6 +79,9 @@ pub struct ViewState {
     pub faults_seen: std::collections::HashMap<sim::EntityId, u64>,
     /// The debugger's windows (`docs/07`, Debugging).
     pub debug: DebugUi,
+    /// The view of the map in use (`docs/07`, Views; Q70): the
+    /// renderer's alone, kept with the layout ([`ViewState::show`]).
+    pub view: Shown,
 }
 
 impl ViewState {
@@ -100,7 +104,20 @@ impl ViewState {
             ..Default::default()
         };
         state.debug.breakpoints = Breakpoints::from_kept(&state.layout.breakpoints);
+        let asked = std::env::var("RENDER_VIEW").ok();
+        state.view = started_view(&state.layout.view, asked.as_deref());
         state
+    }
+
+    /// Look at the map in `view` (`docs/07`, Views), and keep it with
+    /// the layout. It sends no command: a replay and a fork have it too.
+    pub fn show(&mut self, view: Shown) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
+        self.layout.view = view.name().to_string();
+        self.layout_dirty = true;
     }
 
     /// The tiles the armed tool's ghost covers: a `Shift`+drag's rectangle
@@ -140,8 +157,18 @@ impl Default for ViewState {
             editor: Editor::default(),
             faults_seen: Default::default(),
             debug: DebugUi::default(),
+            view: Shown::PLAIN,
         }
     }
+}
+
+/// The view a match begins in: the one `kept` with the layout, or the
+/// one `asked` for in its place by `RENDER_VIEW=name`, a name of
+/// [`crate::views::VIEWS`] — for a screenshot of a view with no person
+/// at the window to press `V`. What is asked for is not kept: the
+/// layout's own is left as it was. A name no view has is `plain`.
+fn started_view(kept: &str, asked: Option<&str>) -> Shown {
+    Shown::named(asked.unwrap_or(kept))
 }
 
 /// The driver as the app's non-send resource: the sim holds `Rc`s, so it
@@ -154,7 +181,9 @@ pub struct DriverResource(pub Driver);
 /// once the driver reaches tick `RENDER_SCREENSHOT_TICK`, which two peers
 /// can share — then exit a second later: a look at the view without a
 /// person at the window. `RENDER_SCREENSHOT_LOOK=x,y,distance` points the
-/// camera at a tile from that far off, in place of the team's printer.
+/// camera at a tile from that far off, in place of the team's printer, and
+/// `RENDER_VIEW=name` begins the match in a view of the map
+/// ([`started_view`]).
 fn screenshot(
     mut commands: Commands,
     driver: Option<NonSend<DriverResource>>,
@@ -262,6 +291,7 @@ pub fn run(setup: Setup, autostart: bool) {
             drive.run_if(in_match.clone()),
             screens::check_end.run_if(in_match.clone()),
             view::sync_tiles,
+            view::sync_tints,
             view::sync_machines,
             view::interpolate,
             view::health_bars,
@@ -301,4 +331,68 @@ pub fn run(setup: Setup, autostart: bool) {
             .chain(),
     );
     app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The view in use is the renderer's own state, kept with the layout
+    /// between runs (`docs/07`, Views).
+    #[test]
+    fn the_view_in_use_is_kept_with_the_layout() {
+        let dir = std::env::temp_dir().join(format!("view-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tree = sim::script::Tree::new();
+        let mut state = ViewState {
+            layout_path: Layout::path(Some(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(state.view, Shown::PLAIN, "a match starts on plain");
+        // Stepping on changes the layout, which is then saved.
+        let water = Shown::PLAIN.next();
+        state.show(water);
+        assert_eq!((state.view, state.layout.view.as_str()), (water, "water"));
+        assert!(state.layout_dirty);
+        // The view already in use is no change to write.
+        state.layout_dirty = false;
+        state.show(water);
+        assert!(!state.layout_dirty);
+        state.layout_dirty = true;
+        state
+            .layout
+            .save(state.layout_path.as_ref().unwrap())
+            .unwrap();
+        // The next match in that directory begins in it.
+        assert_eq!(
+            started_view(&Layout::load(state.layout_path.as_deref()).view, None),
+            water
+        );
+        if std::env::var("RENDER_VIEW").is_err() {
+            let next = ViewState::started(&tree, Some(dir.clone()), Default::default());
+            assert_eq!(next.view, water);
+            assert!(!next.layout_dirty, "nothing to write back");
+        }
+        // Back on plain, the next begins on plain.
+        state.show(Shown::PLAIN);
+        assert_eq!(state.layout.view, "plain");
+        assert_eq!(started_view(&state.layout.view, None), Shown::PLAIN);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `RENDER_VIEW` begins a match in a view whatever the layout kept,
+    /// and neither it nor a layout from another version can ask for a
+    /// view there is not.
+    #[test]
+    fn a_view_asked_for_takes_the_kept_ones_place() {
+        let height = Shown::named("height");
+        assert_ne!(height, Shown::PLAIN);
+        assert_eq!(started_view("water", Some("height")), height);
+        assert_eq!(started_view("", Some("height")), height);
+        assert_eq!(started_view("height", None), height);
+        assert_eq!(started_view("height", Some("plain")), Shown::PLAIN);
+        assert_eq!(started_view("height", Some("no such view")), Shown::PLAIN);
+        assert_eq!(started_view("no such view", None), Shown::PLAIN);
+        assert_eq!(started_view("", None), Shown::PLAIN);
+    }
 }
