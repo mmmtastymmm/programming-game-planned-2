@@ -60,6 +60,25 @@ damage = "0.2"
 fouled_damage = "0.1"
 decay = 2
 
+[smog]
+# smog, which buildings put in the air as they work (Q70, docs/11): a
+# whole number on a tile, of any terrain and height. Each tick a tile
+# gives every tile beside it that holds less a fifth of the difference,
+# and then every tile that holds any loses decay, which the sim refuses
+# at zero since smog would then never clear. A bot standing on a tile
+# that holds harm or more loses damage health a tick; a building loses
+# none. With the incinerator's smog_rate of 120 (data/machines.toml), one
+# that burns without pause stands in a plume of some fifty tiles: about
+# 137 on its own tile, 108 beside it and 67 at its corners, all at harm
+# or more, then 45, 31 and thinner out to four tiles away and none
+# beyond. Its own tile is harmful after 4 ticks of burning and the tiles
+# beside it after 6; the plume has its size after about 100; and when
+# the burning stops, nothing is harmful after 5 ticks and nothing is
+# left after 20. Placeholders until the game is played
+decay = 2
+harm = 60
+damage = "0.1"
+
 [deposit.ore]
 # a map may set a deposit's cap and regrowth per tile up to these
 max_cap = 1000

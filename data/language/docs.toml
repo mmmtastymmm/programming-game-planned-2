@@ -43,8 +43,10 @@ and `sink` (the rate of one on the tile, in levels a tick, or None),
 `deposit`, `building`, `paint`, `overlay`,
 `wires` (the numbers of the teams with a wire under it), `pipes` (the
 same, of pipe), `waste` (the waste lying on it), `dirt` (the waste
-dissolved in its water, in units of waste), `plans` and `seen_at`. None
-for a tile your team has never seen."""
+dissolved in its water, in units of waste), `smog` (the smog on it, a
+whole number: a burning incinerator makes it, it spreads to the tiles
+beside it and thins, and a bot on a tile thick with it loses health),
+`plans` and `seen_at`. None for a tile your team has never seen."""
 
 [game.tiles]
 signature = "tiles(x0: int, y0: int, x1: int, y1: int) -> list[Tile]"
@@ -69,7 +71,9 @@ in its tank's water, in units of waste), and a building `clogged` (it
 has no room for its waste, or for the dirt of the water it would use or
 pass, and stops as a dark one does) and `fouled` (its water came to it
 dirty: the dirt joins its store as waste, and it loses a little health
-every tick while it is).
+every tick while it is) and `burning` (it burned waste in the last
+tick, which only an incinerator does; while it burns it makes smog on
+its own tile).
 
 A flooded machine loses health every tick: a bot in more water than it
 wades, a building on a wet tile. A flooded bot cannot move, and a flooded

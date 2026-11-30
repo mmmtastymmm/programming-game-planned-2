@@ -298,8 +298,10 @@ compost_rate = "0.05"
 [model.incinerator]
 # burns `burn_rate` of the waste in its store every tick and generates
 # only while it burns (Q69): a full store of 40 is 400 ticks of a solar
-# panel and a third. No battery and no drain. The rest is the charger's
-# row
+# panel and a third. No battery and no drain. In a tick it burns it adds
+# `smog_rate` to the smog of its own tile (Q70, docs/11), the one model
+# that makes any; `[smog]` in data/world.toml says what plume that
+# gives. The rest is the charger's row
 vision = 3
 hearing = 3
 health = 30
@@ -312,6 +314,7 @@ deconstruct_ticks = 8
 defence_damage = 0
 generation = 4
 burn_rate = "0.1"
+smog_rate = 120
 
 [model.purifier]
 # passes water one way, from the network behind it to the one in front,

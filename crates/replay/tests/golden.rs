@@ -38,7 +38,9 @@
 //! out again, and another carries the rest of that printer's waste into
 //! the first until it clogs — which three bots beside it then empty,
 //! into the landfill, into the incinerator and onto the ground, where a
-//! bot walks through the heap. The alive test asserts on what the match
+//! bot walks through the heap; and, for the air (Q70), that incinerator,
+//! fed, burns for the match's last twenty ticks and makes a plume of
+//! smog that hurts the bots standing beside it. The alive test asserts on what the match
 //! must have done, so a run that did nothing cannot score green.
 
 use lang::Num;
@@ -1055,6 +1057,211 @@ fn waste_seen(replay: &Replay) -> WasteSeen {
     seen
 }
 
+/// What the smog did (Q70; `docs/11`), seen tick by tick.
+struct SmogSeen {
+    /// The ticks the incinerator ended `burning`.
+    burned: Vec<u64>,
+    /// The first tick that ended with smog on any tile, and the last.
+    first: Option<u64>,
+    last: Option<u64>,
+    /// The first tick on which the smog of the map was not what a walk
+    /// of every tile makes of the tick before's, with the incinerator's
+    /// `smog_rate` added to its own tile if it burned and nothing added
+    /// anywhere if it did not.
+    astray: Option<u64>,
+    /// The ticks the incinerator's tile ended holding more smog than
+    /// the tick before left on it.
+    rose: Vec<u64>,
+    /// The most smog the incinerator's tile ever held, and the least of
+    /// what the four tiles beside it each held at their most.
+    peak: u32,
+    beside: u32,
+    /// The first tick each of the four tiles beside it held any.
+    spread: [Option<u64>; 4],
+    /// The most tiles that held smog at once, the most that held
+    /// `smog.harm` or more, and the furthest any tile that held smog
+    /// was from the incinerator, by rows or by columns.
+    tiles: usize,
+    harmful: usize,
+    reach: i32,
+    /// Each bot-tick in smog thick enough to harm, as the tick, the
+    /// bot, and the health it lost in that tick: a bot that, in step
+    /// 4, stood on a tile the last smog step had left at `smog.harm` or
+    /// more.
+    stood: Vec<(u64, sim::EntityId, Num)>,
+    /// How many of those ended on a tile that held waste.
+    on_waste: usize,
+    /// The smog left on the map as the match ends.
+    left: u64,
+}
+
+/// One smog step by a walk of every tile (`docs/11`, The smog step):
+/// `made` on its tile, a fifth of each difference to every side that
+/// holds less, worked out from one state, and `decay` off every tile.
+fn smog_walk(before: &[u32], width: usize, made: Option<(usize, u32)>, decay: u32) -> Vec<u32> {
+    let mut from = before.to_vec();
+    if let Some((idx, rate)) = made {
+        from[idx] = from[idx].saturating_add(rate);
+    }
+    let rows = from.len().checked_div(width).unwrap_or(0);
+    let mut after = from.clone();
+    for row in 0..rows {
+        for col in 0..width {
+            let idx = row.saturating_mul(width).saturating_add(col);
+            let mut sides = Vec::new();
+            if row.saturating_add(1) < rows {
+                sides.push(idx.saturating_add(width));
+            }
+            if col.saturating_add(1) < width {
+                sides.push(idx.saturating_add(1));
+            }
+            if row > 0 {
+                sides.push(idx.saturating_sub(width));
+            }
+            if col > 0 {
+                sides.push(idx.saturating_sub(1));
+            }
+            for side in sides {
+                let gift = from[idx]
+                    .saturating_sub(from[side])
+                    .checked_div(5)
+                    .unwrap_or(0);
+                after[idx] = after[idx].saturating_sub(gift);
+                after[side] = after[side].saturating_add(gift);
+            }
+        }
+    }
+    after.iter().map(|s| s.saturating_sub(decay)).collect()
+}
+
+/// The golden scenario stepped tick by tick for its smog.
+fn smog_seen(replay: &Replay) -> SmogSeen {
+    use std::collections::BTreeMap;
+    let data = Data::load().expect("data");
+    let mut sim = sim::Sim::new(Map::parse(&replay.map, &data).expect("map"));
+    let log = replay.log();
+    let player = TeamId(0);
+    let smog = data.world.smog;
+    let rate = data.model("incinerator").smog_rate;
+    let width = sim.world.map.width as usize;
+    let at = sim.world.tile_index(INCINERATOR).expect("on the map");
+    let sides: Vec<usize> = [(0, 1), (1, 0), (0, -1), (-1, 0)]
+        .iter()
+        .map(|(dx, dy)| {
+            let p = TilePos::new(
+                INCINERATOR.x.saturating_add(*dx),
+                INCINERATOR.y.saturating_add(*dy),
+            );
+            sim.world.tile_index(p).expect("on the map")
+        })
+        .collect();
+    let mut seen = SmogSeen {
+        burned: Vec::new(),
+        first: None,
+        last: None,
+        astray: None,
+        rose: Vec::new(),
+        peak: 0,
+        beside: 0,
+        spread: [None; 4],
+        tiles: 0,
+        harmful: 0,
+        reach: 0,
+        stood: Vec::new(),
+        on_waste: 0,
+        left: 0,
+    };
+    let mut most_beside = [0u32; 4];
+    // As the tick before left them: every tile's smog, and every bot's
+    // health, whichever team's.
+    let mut was: Vec<u32> = sim.world.tiles.iter().map(|t| t.smog).collect();
+    let mut bots: BTreeMap<sim::EntityId, Num> = BTreeMap::new();
+    for tick in 1..=replay.ticks {
+        let mut commands = if tick == 1 {
+            log.sets_for(0)
+        } else {
+            Vec::new()
+        };
+        commands.extend(log.sets_for(tick));
+        sim.step(&commands, &[]);
+        let w = &sim.world;
+        let now: Vec<u32> = w.tiles.iter().map(|t| t.smog).collect();
+        let burning = w
+            .machines
+            .values()
+            .any(|m| m.team == player && m.model == Model::Incinerator && m.burning);
+        // Nothing else burns, on either team.
+        assert!(
+            w.machines
+                .values()
+                .all(|m| !m.burning || (m.model == Model::Incinerator && m.pos == INCINERATOR)),
+            "something other than the player's incinerator burned at tick {tick}"
+        );
+        if burning {
+            seen.burned.push(tick);
+        }
+        let walked = smog_walk(&was, width, burning.then_some((at, rate)), smog.decay);
+        if walked != now && seen.astray.is_none() {
+            seen.astray = Some(tick);
+        }
+        if now[at] > was[at] {
+            seen.rose.push(tick);
+        }
+        seen.peak = seen.peak.max(now[at]);
+        for (i, side) in sides.iter().enumerate() {
+            most_beside[i] = most_beside[i].max(now[*side]);
+            if now[*side] > 0 && seen.spread[i].is_none() {
+                seen.spread[i] = Some(tick);
+            }
+        }
+        let held = now.iter().filter(|s| **s > 0).count();
+        if held > 0 {
+            seen.first = seen.first.or(Some(tick));
+            seen.last = Some(tick);
+        }
+        seen.tiles = seen.tiles.max(held);
+        seen.harmful = seen
+            .harmful
+            .max(now.iter().filter(|s| **s >= smog.harm).count());
+        for p in w.map.positions() {
+            let idx = w.tile_index(p).expect("on the map");
+            if now[idx] > 0 {
+                let far = p.x.abs_diff(INCINERATOR.x).max(p.y.abs_diff(INCINERATOR.y));
+                seen.reach = seen.reach.max(i32::try_from(far).expect("on the map"));
+            }
+        }
+        // A bot stands, in step 4, on the tile it ends the tick on:
+        // moves land in step 3 and nothing moves a bot after. The smog
+        // that step reads is the smog the tick before left.
+        let health: BTreeMap<sim::EntityId, Num> = w
+            .machines
+            .values()
+            .filter(|m| m.is_bot())
+            .map(|m| (m.id, m.health))
+            .collect();
+        for m in w.machines.values().filter(|m| m.is_bot()) {
+            let idx = w.tile_index(m.pos).expect("on the map");
+            let Some(before) = bots.get(&m.id) else {
+                continue;
+            };
+            if was[idx] >= smog.harm {
+                seen.stood.push((tick, m.id, less(*before, m.health)));
+                if w.tiles[idx].waste > Num::ZERO {
+                    seen.on_waste = seen.on_waste.saturating_add(1);
+                }
+            }
+        }
+        bots = health;
+        was = now;
+    }
+    seen.beside = most_beside.into_iter().min().unwrap_or(0);
+    seen.left = was
+        .iter()
+        .map(|s| u64::from(*s))
+        .fold(0, u64::saturating_add);
+    seen
+}
+
 fn hashes_to_text(hashes: &[u64]) -> String {
     hashes.iter().map(|h| format!("{h:016x}\n")).collect()
 }
@@ -1594,6 +1801,7 @@ fn golden_scenario_is_alive() {
         wasted.fed
     );
     let (tick, fed, given) = wasted.fed[0];
+    let fed_at = tick;
     assert!(
         given && tick > cleared,
         "the incinerator was fed {} at tick {tick}, by a bot: {given}; the clog ended at {cleared}",
@@ -1745,6 +1953,146 @@ fn golden_scenario_is_alive() {
     assert!(
         !wasted.dirty && purifier.dirt == 0,
         "the purifier's tank holds dirt"
+    );
+    // The smog (Q70; `docs/11`). The incinerator, fed, burned on every
+    // tick from then to the match's end, and on each its `burning` said
+    // so: the ticks it ended burning are the ticks its store fell by
+    // its rate.
+    let smogged = smog_seen(&replay);
+    let smog = w.data.world.smog;
+    assert_eq!(
+        smogged.burned.len(),
+        wasted.burned as usize,
+        "the ticks the incinerator ended `burning`, and the ticks its store fell by its rate: {:?}",
+        smogged.burned
+    );
+    let lit = smogged.burned.first().copied().expect("it burned");
+    assert!(
+        smogged
+            .burned
+            .windows(2)
+            .all(|t| t[1] == t[0].saturating_add(1))
+            && lit == fed_at
+            && smogged.burned.last() == Some(&replay.ticks)
+            && incinerator.burning,
+        "the incinerator burned on the ticks {:?}: not from the tick it was fed, {fed_at}, to the match's end",
+        smogged.burned
+    );
+    // No tile held smog before the first tick it burned, and from that
+    // tick on some tile did. On every tick of the match the smog of the
+    // map is what a walk of every tile makes of the tick before's — a
+    // fifth of each difference to every side that holds less, and
+    // `decay` off every tile — with the incinerator's `smog_rate` added
+    // to its own tile first on the ticks it burned, and nothing added
+    // anywhere on any other.
+    assert_eq!(
+        (smogged.first, smogged.last),
+        (Some(lit), Some(replay.ticks)),
+        "the first tick that ended with smog on a tile and the last, and the ticks the incinerator first burned and the match ended"
+    );
+    assert_eq!(
+        smogged.astray, None,
+        "the first tick the map's smog was not what the incinerator's burning and a walk of every tile make of the tick before's"
+    );
+    // So it rose on the incinerator's tile on the ticks it burned and
+    // only then: from one tick's end to the next on every one of them
+    // but the nineteenth, by when the plume is near its size and what
+    // the tile gives its sides and loses to the thinning is all it is
+    // given; and on no tick it did not burn.
+    let level: Vec<u64> = smogged
+        .burned
+        .iter()
+        .copied()
+        .filter(|t| !smogged.rose.contains(t))
+        .collect();
+    assert!(
+        smogged.rose.iter().all(|t| smogged.burned.contains(t)),
+        "the incinerator's tile ended with more smog than the tick before on the ticks {:?}, and it burned on {:?}",
+        smogged.rose,
+        smogged.burned
+    );
+    assert_eq!(
+        level,
+        [lit.saturating_add(18)],
+        "the ticks the incinerator burned and its tile ended with no more smog than before; it rose on {:?}",
+        smogged.rose
+    );
+    // It spread to the four tiles beside it in the tick it was first
+    // made, and in twenty ticks of burning the incinerator's tile and
+    // those four, and no other, came to hold what harms a bot, in a
+    // plume of thinner smog three tiles out that still stands as the
+    // match ends.
+    assert_eq!(
+        smogged.spread,
+        [Some(lit); 4],
+        "the first tick each tile beside the incinerator held smog, north, east, south and west"
+    );
+    assert!(
+        smogged.peak > smogged.beside && smogged.beside >= smog.harm,
+        "the most smog the incinerator's tile held was {}, and the least of the most its four sides held {}; {} harms",
+        smogged.peak,
+        smogged.beside,
+        smog.harm
+    );
+    assert_eq!(
+        (smogged.harmful, smogged.reach),
+        (5, 3),
+        "the most tiles that held smog enough to harm, and how far from the incinerator smog reached; {} tiles held some",
+        smogged.tiles
+    );
+    assert!(
+        smogged.tiles > smogged.harmful
+            && smogged.left > 0
+            && tile_at(w, INCINERATOR).smog >= smog.harm,
+        "at most {} tiles held smog, {} is left as the match ends, and {} on the incinerator's tile",
+        smogged.tiles,
+        smogged.left,
+        tile_at(w, INCINERATOR).smog
+    );
+    // And it hurt the bots that stood in it. Two bots stood beside the
+    // incinerator while the smog there was thick enough to harm, one
+    // for three ticks and one from the seventh tick of burning to the
+    // end; each of those bot-ticks cost exactly `smog.damage`, and none
+    // was on a tile that held waste, so no bot-tick on waste above
+    // cost any more than waste takes. No bot died of it.
+    let per_bot = smogged.stood.iter().fold(
+        std::collections::BTreeMap::<sim::EntityId, usize>::new(),
+        |mut ticks, (_, id, _)| {
+            let n = ticks.entry(*id).or_default();
+            *n = n.saturating_add(1);
+            ticks
+        },
+    );
+    let mut bot_ticks: Vec<usize> = per_bot.values().copied().collect();
+    bot_ticks.sort_unstable();
+    let stood = || -> Vec<(u64, u32, String)> {
+        smogged
+            .stood
+            .iter()
+            .map(|(tick, id, lost)| (*tick, id.0, lost.to_decimal()))
+            .collect()
+    };
+    assert_eq!(
+        bot_ticks,
+        [3, 14],
+        "the ticks each bot stood in smog thick enough to harm; as (tick, bot, health lost): {:?}",
+        stood()
+    );
+    assert!(
+        smogged
+            .stood
+            .iter()
+            .all(|(at, _, lost)| *lost == smog.damage && *at > lit),
+        "a bot-tick in smog thick enough to harm cost other than `smog.damage`, or came before the smog; as (tick, bot, health lost): {:?}",
+        stood()
+    );
+    assert_eq!(
+        smogged.on_waste, 0,
+        "bot-ticks in smog thick enough to harm that ended on a tile holding waste"
+    );
+    assert!(
+        per_bot.keys().all(|id| w.machines.contains_key(id)),
+        "a bot that stood in the smog is gone"
     );
     let remembered = w.teams[&TeamId(0)]
         .memory

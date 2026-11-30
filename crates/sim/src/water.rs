@@ -47,7 +47,7 @@ impl World {
     /// The tiles beside `idx`, in the order `n`, `e`, `s`, `w`, each
     /// `None` off the map. The tile vector is row-major from the
     /// south-west, so north is a row on.
-    fn beside(&self, idx: usize) -> [Option<usize>; 4] {
+    pub(crate) fn beside(&self, idx: usize) -> [Option<usize>; 4] {
         let width = self.map.width as usize;
         let col = idx.checked_rem(width).unwrap_or(0);
         [

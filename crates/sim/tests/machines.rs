@@ -1151,6 +1151,7 @@ fn memory_by_a_walk_of_the_whole_map(
                 pipes: tile.pipes.clone(),
                 waste: tile.waste,
                 dirt: tile.dirt,
+                smog: tile.smog,
                 building: w
                     .machines
                     .values()

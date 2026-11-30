@@ -157,10 +157,15 @@ impl World {
     /// its store holds that much waste, which it burns here (Q69;
     /// `docs/10`). A flooded one burns nothing, and nothing burns where
     /// no charge moves, as a match is built.
+    ///
+    /// Its `burning` says which, until the next power step (Q70;
+    /// `docs/11`, Making it): true in a tick it burned, and false in
+    /// every other and on every model that burns nothing.
     fn generate(&mut self, id: EntityId, moving: bool) -> Num {
         let data = self.data.clone();
         let m = self.machines.get_mut(&id).expect("on the grid");
         let md = data.model(m.model.name());
+        m.burning = false;
         if md.burn_rate <= Num::ZERO {
             return md.generation;
         }
@@ -170,6 +175,7 @@ impl World {
         match m.store.get_mut(WASTE) {
             Some(held) if *held >= md.burn_rate => {
                 *held = sub(*held, md.burn_rate);
+                m.burning = true;
                 md.generation
             }
             _ => Num::ZERO,

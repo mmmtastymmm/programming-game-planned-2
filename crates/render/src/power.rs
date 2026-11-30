@@ -241,6 +241,7 @@ pub(crate) mod tests {
             pipes: BTreeSet::new(),
             waste: lang::Num::ZERO,
             dirt: 0,
+            smog: 0,
             building: building.map(|(team, model)| MachineRecord {
                 id: EntityId(9),
                 name: "b".into(),
@@ -269,6 +270,7 @@ pub(crate) mod tests {
                 clogged: Some(false),
                 fouled: Some(false),
                 dirt: 0,
+                burning: Some(false),
             }),
         }
     }
