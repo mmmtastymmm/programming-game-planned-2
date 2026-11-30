@@ -25,14 +25,17 @@
   ore the team knows of), `act` (actions that return `True` or `False`
   instead of raising), `nav` (`go_to` and `approach`, which step only
   where a step is allowed, search for a way round rock, a cliff or deep
-  water, walk a stride at a time so a bot keeps its pace, and get a
-  flooded bot out, Q65), `share` (splitting a list
+  water, walk a stride at a time so a bot keeps its pace, get a
+  flooded bot out, Q65, keep a bot's steps off waste and out of smog
+  that would harm it, round either where there is a way, and take a bot
+  out of such smog before it looks for work, Q69 and Q70), `share` (splitting a list
   of jobs between bots by rank) and `jobs` (the starter bot's build,
   paint, wire, pipe, ground, recharge and patrol steps — the wire step
   and the pipe step (Q67), carrying out the team's wire and pipe plans,
   the ground step (Q65), carrying out its ground plans, the waste
   step (Q69), emptying the team's printers and purifiers at half full
-  into the nearest landfill, composter or incinerator, or with none
+  into the nearest landfill or composter, or an incinerator when
+  neither has room (Q70), or with none
   onto one heap clear of the base, and the
   recharge step, taking a bot low on charge to
   the nearest powered building that holds some, which the starter's
