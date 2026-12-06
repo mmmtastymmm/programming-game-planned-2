@@ -522,25 +522,14 @@ impl World {
         (drawers, apart)
     }
 
-    /// Trace the team's networks, find its pumps' sources, serve the
-    /// networks and keep their figures. A site is on no network and never
-    /// watered.
+    /// Trace the team's networks, find its pumps' sources, water each
+    /// building with no need, serve the networks and keep their figures.
+    /// A site is on no network and never watered.
     fn serve_team_water(&mut self, team: TeamId, own: &[EntityId], moving: bool) {
         let purifiers = self.purifiers_of(team, own);
         let mut networks = self.trace_networks(team, own, &purifiers);
         let (drawers, apart) = self.stand_purifiers(&mut networks, &purifiers);
         let mut changed = false;
-        // A purifier with no network at its outlet is on none: watered
-        // unless it has a need, which nothing is there to meet.
-        for id in apart {
-            let need = self.water_need_of(id);
-            let m = self.machines.get_mut(&id).expect("a purifier");
-            let watered = !m.flooded && (!moving || need == 0);
-            changed |= m.watered != watered;
-            m.watered = watered;
-            m.fouled = false;
-            m.network = None;
-        }
         // Each pump finds its source, in ascending entity id, from the
         // water as it stands before any of the team's pumps has lifted.
         let mut lifts = Lifts::new();
@@ -551,6 +540,32 @@ impl World {
                         lifts.insert(id, lift);
                     }
                 }
+            }
+        }
+        // Each building with no need is watered (`docs/09`, The network
+        // step, 3; Q73), on a network or on none, before any network is
+        // served: one that has just unflooded is not dry to whatever
+        // asks before its own network's needs pass, which finds the same
+        // for it. A flooded one, and one with a need, wait on that pass;
+        // but a purifier with no network at its outlet is on none, where
+        // nothing is there to try it, and is dry.
+        for id in own {
+            let Some(m) = self.machines.get(id) else {
+                continue;
+            };
+            if m.team != team || !m.is_building() || m.model == Model::Site {
+                continue;
+            }
+            let on_none = apart.binary_search(id).is_ok();
+            let watered = !m.flooded && (!moving || self.water_need_of(*id) == 0);
+            let m = self.machines.get_mut(id).expect("a building");
+            if watered || on_none {
+                changed |= m.watered != watered;
+                m.watered = watered;
+            }
+            if on_none {
+                m.fouled = false;
+                m.network = None;
             }
         }
         let mut figures = Vec::new();
@@ -600,8 +615,9 @@ impl World {
     }
 
     /// The network step for one team (`docs/09`): its networks traced,
-    /// its pumps' sources found, and each network served. `own` is the
-    /// team's machines in id order ([`World::rosters`]).
+    /// its pumps' sources found, each building with no need watered, and
+    /// each network served. `own` is the team's machines in id order
+    /// ([`World::rosters`]).
     pub(crate) fn network_step(&mut self, team: TeamId, own: &[EntityId]) {
         self.serve_team_water(team, own, true);
     }
@@ -667,5 +683,35 @@ start = [3, -2]
         w.network_step(team, &own);
         assert_eq!(w.machines[&tank].water, rate);
         assert_eq!(figures(w), Some(u64::from(rate)));
+    }
+
+    /// `docs/09`, The network step, 3 (Q73): a building with no need is
+    /// watered before any network is served, and a dry building sees
+    /// nothing, so that is a change to what its team sees, said by the
+    /// step that waters it — and only by one that does. The needs pass
+    /// that follows finds it watered already and has nothing to say.
+    #[test]
+    fn watering_a_building_with_no_need_changes_what_its_team_sees() {
+        let data = Data::load().unwrap();
+        let map = Map::parse(MAP, &data).unwrap();
+        let mut sim = Sim::with_data(map, data);
+        let w = &mut sim.world;
+        let team = TeamId(0);
+        let tank = w.place(Model::Tank, team, TilePos::new(0, 0), Some("tank".into()));
+        let own = w.rosters()[&team].machines.clone();
+        assert_eq!(w.water_need_of(tank), 0);
+        w.network_step(team, &own);
+        let seen = w.generation;
+        w.network_step(team, &own);
+        assert_eq!(w.generation, seen, "nothing changed, and nothing said");
+        // As the tick after a flood finds it: flooded no longer, and dry
+        // still.
+        w.machines.get_mut(&tank).unwrap().watered = false;
+        w.network_step(team, &own);
+        assert!(w.machines[&tank].watered);
+        assert_ne!(w.generation, seen);
+        let seen = w.generation;
+        w.network_step(team, &own);
+        assert_eq!(w.generation, seen);
     }
 }
