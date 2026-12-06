@@ -113,13 +113,9 @@ This block is **rewritten in place**, never stacked or archived: `git log -p
 docs/QUESTIONS.md` already records every status this file has carried, dated and
 attached to the commit that changed it.
 
-**Every numbered doc is written** — [01-language](01-language.md),
-[02-machines](02-machines.md), [03-world](03-world.md),
-[04-opposition](04-opposition.md), [05-progression](05-progression.md),
-[06-architecture](06-architecture.md), [07-interface](07-interface.md),
-[08-power](08-power.md), which Q62 added, [09-water](09-water.md),
-which Q65 added, [10-waste](10-waste.md), which Q69 added, and
-[11-air](11-air.md), which Q70 added,
+**Every numbered doc is written** — the table in
+[00-overview](00-overview.md#what-the-numbered-docs-will-hold) lists
+them —
 each with the rulings it waited on as its Decided entries or citing them
 from `02`. `02` opened Q24 and `04` opened Q29 in the writing, and both are
 answered; `05` was written from Q30, opened and answered for it, and

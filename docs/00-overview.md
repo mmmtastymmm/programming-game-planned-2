@@ -152,6 +152,7 @@ Every numbered doc is written. The numbering is
 deliberately sparse so a topic can be
 inserted without renumbering:
 
+<!-- rows:numbered-docs -->
 | Doc | Owns | Blocked on |
 |---|---|---|
 | `01` | The language — syntax, execution model, cost model | — |
@@ -165,6 +166,7 @@ inserted without renumbering:
 | `09` | Water — what stands on the ground and how it flows, springs, sinks and the ground water, wading and flooding, and the water network: pumps, tanks, spouts, pipes and aqueducts | — |
 | `10` | Waste — the resource, a clogged building, hauling and dumping, waste on the ground, dirty water on the map and in a network, and the landfill, composter, incinerator and purifier | — |
 | `11` | Air — smog: what makes it, how it spreads and thins, and what it does to a bot | — |
+<!-- /rows:numbered-docs -->
 
 Each becomes a doorway plus a parts directory only when it outgrows one file
 (CLAUDE.md, *Splitting a doc*).
@@ -173,12 +175,7 @@ Each becomes a doorway plus a parts directory only when it outgrows one file
 
 [QUESTIONS.md](QUESTIONS.md) holds what is still open — in numeric order, since
 numbering is append-only, so it is not a reading order. The table above is the
-map from question to doc. **Every numbered doc is written** —
-[01-language](01-language.md), [02-machines](02-machines.md),
-[03-world](03-world.md), [04-opposition](04-opposition.md),
-[05-progression](05-progression.md), [06-architecture](06-architecture.md),
-[07-interface](07-interface.md), [08-power](08-power.md),
-[09-water](09-water.md), [10-waste](10-waste.md) and
-[11-air](11-air.md) — and the table
+map from question to doc. **Every numbered doc is written**, each a row
+of the table under [What the numbered docs will hold](#what-the-numbered-docs-will-hold), and the table
 above, not this sentence, is the authority on what blocks the rest: earlier
 passes misread `01` as having a single blocker while it had three.

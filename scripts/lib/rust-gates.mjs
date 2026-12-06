@@ -102,6 +102,7 @@ export function runRustGates(repo) {
     "lang-golden": cargo("-p", "lang", "--test", "golden"),
     "lang-determinism": cargo("-p", "lang", "--test", "determinism"),
     "source-scan": cargo("-p", "sim", "--test", "no_floats"),
+    "spec-tables": cargo("-p", "sim", "--test", "spec_tables"),
     forks: cargo("-p", "replay", "--test", "forks"),
     battery: battery(hashesOut),
     compare: battery("compare", cmpA, cmpB),
@@ -214,6 +215,35 @@ export function runRustGates(repo) {
     { name: "compare: identical files are accepted", check: "compare",
       skipIfClean: true, expect: "agree on 3 streams", files: [],
       mutate: () => {} },
+    // ── the lists the docs carry that the code knows (spec_tables.rs) ──────
+    // Each defect names a thing that will be there whatever the next ruling
+    // adds — the bot, `see`, doc 03, the pylon — and never the last item of
+    // a list, so a new model, builtin or doc does not break the case.
+    { name: "generated list: a cell of it changed by hand", check: "spec-tables",
+      expect: "the generated `models` list is not what the code says", files: ["docs/02-machines/machine.md"],
+      mutate: (d) => edit(join(d, "docs/02-machines/machine.md"), "| `bot` | bot |", "| `bot` | building |") },
+    { name: "generated list: a model the code gives a program and the doc does not", check: "spec-tables",
+      expect: "the generated `models` list is not what the code says", files: ["crates/sim/src/world.rs"],
+      mutate: (d) => edit(join(d, "crates/sim/src/world.rs"), "Model::Pylon | Model::Aqueduct | Model::Landfill", "Model::Aqueduct | Model::Landfill") },
+    { name: "generated list: an attribute the code no longer gives a bot", check: "spec-tables",
+      expect: "the generated `kinds` list is not what the code says", files: ["crates/sim/src/records.rs"],
+      mutate: (d) => edit(join(d, "crates/sim/src/records.rs"), /if let Some\(pace\) = r\.pace \{\n\s*fields\.push\(\("pace", int\(i128::from\(pace\)\)\)\);\n\s*\}/, "") },
+    { name: "prose table: a builtin with no row", check: "spec-tables",
+      expect: 'no row for: ["see"]', files: ["docs/02-machines/senses.md"],
+      mutate: (d) => edit(join(d, "docs/02-machines/senses.md"), /^\| `see\(\)` \|.*\n/m, "") },
+    { name: "prose table: a row for an attribute there is none of", check: "spec-tables",
+      expect: 'a row for none there is: ["ghost"]', files: ["docs/02-machines/attributes.md"],
+      mutate: (d) => edit(join(d, "docs/02-machines/attributes.md"), "| `id` |", "| `ghost` | `num` | a seeded defect |\n| `id` |") },
+    { name: "prose table: a numbered doc with no row in the overview", check: "spec-tables",
+      expect: 'no row for: ["03"]', files: ["docs/00-overview.md"],
+      mutate: (d) => edit(join(d, "docs/00-overview.md"), /^\| `03` \|.*\n/m, "") },
+    { name: "data: a builtin priced that the code does not have", check: "spec-tables",
+      expect: "[power.cost]: a key for each builtin", files: ["data/machines.toml"],
+      mutate: (d) => edit(join(d, "data/machines.toml"), /^\[power\.cost\]\n/m, "[power.cost]\nteleport = 0\n") },
+    { name: "crates: a dependency in a manifest's tests that the doc does not show", check: "spec-tables",
+      expect: "the generated `crates` list is not what the code says", files: ["crates/net/Cargo.toml"],
+      mutate: (d) => writeFileSync(join(d, "crates/net/Cargo.toml"),
+        readFileSync(join(d, "crates/net/Cargo.toml"), "utf8") + '\n[dev-dependencies]\nlang = { path = "../lang" }\n') },
   ];
 
   const failures = [];

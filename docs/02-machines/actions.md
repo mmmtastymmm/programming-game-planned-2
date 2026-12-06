@@ -30,6 +30,7 @@ bot whose charge is short of it is out of power: it waits, flat, at the
 call until its solar has woken it (`08`, Charge costs and Out of power).
 A failed precondition takes none.
 
+<!-- rows:builtins -->
 | Action | Who | Does | Takes | Noisy |
 |---|---|---|---|---|
 | `move(dir)` | bot | `dir` one of `"n"`, `"e"`, `"s"`, `"w"`; the target tile must be a step or a drop from this one (`03`) and unoccupied at the moment the move begins — or hold a bot to bonk (`03`, Moving) — and the bot not `flooded` (`09`); the bot is on the target tile when the move completes, and occupies **both** tiles meanwhile for occupancy purposes | by pace (`03`) | yes |
@@ -56,6 +57,7 @@ A failed precondition takes none.
 | `set_color(color)` | bot | sets `color` (Q43); `color` a color from the paint list, or `None`; anything else is a `ValueError` | `0` | no |
 | `pour(dir)` | spout, purifier | sets `pouring` (Q67; `09`, Pumps, tanks and spouts; and, for a purifier, Q69; `10`); `dir` one of `"n"`, `"e"`, `"s"`, `"w"`, or `None`; no other model's | `0` | no |
 | `dump(kind, x, y)` | bot | `(x, y)` adjacent or the bot's own tile, `ground`, with no building or site on it; `kind` is `"waste"`, the one kind that may be dumped, and the bot's load of it above zero (Q69; `10`, Hauling it). On completion the whole load of it lies on the tile | `dump_ticks` | no |
+<!-- /rows:builtins -->
 
 **Ordering across machines** (determinism rule 6): actions begin in slice
 order within a tick (`06`) and complete in entity-id order among those that
