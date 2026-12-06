@@ -637,13 +637,16 @@ impl Sim {
                 }
             }
             Effect::Build { model, at, remove } => {
+                // The call's test again, before anything is taken down
+                // (T60): a tile that flooded while the action ran takes
+                // nothing, and keeps the building that stands on it.
+                if !w.takes_site(at, remove) {
+                    return Value::None;
+                }
                 if let Some(old) = remove {
                     self.remove_machine(old);
                 }
                 let w = &mut self.world;
-                if !w.buildable(at) || w.occupied(at) {
-                    return Value::None;
-                }
                 let team = w.machines[&id].team;
                 // The price is counted before the new site exists (Q42).
                 let price = w.price(team, model);
