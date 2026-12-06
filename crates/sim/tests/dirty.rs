@@ -879,6 +879,15 @@ struct Works {
 }
 
 fn works(edit: impl FnOnce(&mut Data)) -> Works {
+    works_built(false, edit)
+}
+
+/// The works, with the printer the oldest of them if `printer_first` and
+/// the youngest if not. A network's label is its oldest building's id,
+/// the networks are served in ascending label and a network's needs
+/// oldest first, so this is which side of the purifier is served first,
+/// and whether the printer's need is tried before the purifier's.
+fn works_built(printer_first: bool, edit: impl FnOnce(&mut Data)) -> Works {
     let mut s = sim_with(|data| {
         thirsty(30, 2000)(data);
         edit(data);
@@ -887,9 +896,10 @@ fn works(edit: impl FnOnce(&mut Data)) -> Works {
     level(&mut s, lake, 1);
     put(&mut s, lake, 3000);
     foul(&mut s, lake, 3000);
+    let first = printer_first.then(|| place(&mut s, Model::Printer, T0, at(0, 0)));
     let lifting = pump(&mut s, at(-2, 0), at(-2, 1));
     let purifier = place(&mut s, Model::Purifier, T0, at(-1, 0));
-    let printer = place(&mut s, Model::Printer, T0, at(0, 0));
+    let printer = first.unwrap_or_else(|| place(&mut s, Model::Printer, T0, at(0, 0)));
     machine_mut(&mut s, purifier).pouring = Some(Dir::E);
     Works {
         s,
@@ -1148,6 +1158,134 @@ fn a_purifiers_tank_is_never_filled_from_its_outlets_side() {
     assert_eq!(held(&w.s, w.purifier), (70, 0));
     assert_eq!(held(&w.s, w.printer), (20, 10));
     assert!(machine(&w.s, w.printer).watered && !machine(&w.s, w.printer).fouled);
+}
+
+/// Flood a building and let the water go: a pit under it that holds
+/// water through two ticks and is emptied before a third. It stands as
+/// the tick after a flood finds it — flooded no longer, by the last
+/// water step, and dry still, by the last network step, which found it
+/// flooded.
+fn flood_and_unflood(s: &mut Sim, id: EntityId) {
+    let p = machine(s, id).pos;
+    pit(s, p, 300);
+    step(s, 2);
+    assert!(machine(s, id).flooded && !machine(s, id).watered);
+    put(s, p, 0);
+    step(s, 1);
+    let m = machine(s, id);
+    assert!(!m.flooded && !m.watered, "unflooded, and not yet served");
+}
+
+/// `docs/09`, The network step, 3 (Q73): a building that is not flooded
+/// and has no need is watered before any network is served. So a
+/// purifier that has just unflooded passes water in that tick though its
+/// inlet's network has the lower label and is served before the one it
+/// stands on.
+#[test]
+fn a_purifier_just_unflooded_passes_water_with_its_inlets_network_served_first() {
+    let mut w = works(|_| {});
+    flood_and_unflood(&mut w.s, w.purifier);
+    assert_eq!(machine(&w.s, w.lifting).network, Some(w.lifting));
+    assert_eq!(machine(&w.s, w.purifier).network, Some(w.printer));
+    assert!(w.lifting < w.printer, "the inlet's is the lower label");
+    let lake = water(&w.s, w.lake);
+    let (tank, store) = (held(&w.s, w.purifier).0, stored(&w.s, w.purifier));
+    step(&mut w.s, 1);
+    // Its fifty parts, strained, and thirty of them on to the printer in
+    // the service of the network in front.
+    assert_eq!(water(&w.s, w.lake), lake - 50);
+    assert_eq!(
+        stored(&w.s, w.purifier),
+        store.checked_add(num("0.05")).unwrap()
+    );
+    assert_eq!(held(&w.s, w.purifier), (tank + 50 - 30, 0));
+    assert!(machine(&w.s, w.purifier).watered && machine(&w.s, w.printer).watered);
+}
+
+/// The same with its outlet's network the lower label: it is served
+/// first, and the purifier passes water in the tick it unfloods all the
+/// same.
+#[test]
+fn a_purifier_just_unflooded_passes_water_with_its_outlets_network_served_first() {
+    let mut w = works_built(true, |_| {});
+    flood_and_unflood(&mut w.s, w.purifier);
+    assert_eq!(machine(&w.s, w.lifting).network, Some(w.lifting));
+    assert_eq!(machine(&w.s, w.purifier).network, Some(w.printer));
+    assert!(w.printer < w.lifting, "the outlet's is the lower label");
+    let (lake, store) = (water(&w.s, w.lake), stored(&w.s, w.purifier));
+    step(&mut w.s, 1);
+    assert_eq!(water(&w.s, w.lake), lake - 50);
+    assert_eq!(
+        stored(&w.s, w.purifier),
+        store.checked_add(num("0.05")).unwrap()
+    );
+    assert!(machine(&w.s, w.purifier).watered);
+}
+
+/// `docs/09`, The network step, 3 (Q73): in the tick a purifier
+/// unfloods, its tank gives to a building older than it, whose need is
+/// tried before the purifier's own turn in that network's needs pass, as
+/// it gives to a younger one.
+#[test]
+fn a_building_older_than_a_purifier_just_unflooded_draws_from_its_tank() {
+    let mut w = works_built(true, |_| {});
+    assert!(w.printer < w.purifier, "the printer is the older");
+    flood_and_unflood(&mut w.s, w.purifier);
+    assert!(
+        !machine(&w.s, w.printer).watered,
+        "dry while the tank was shut"
+    );
+    fill(&mut w.s, w.purifier, 500, 0);
+    let ground = w.s.world.ground_water;
+    step(&mut w.s, 1);
+    // The printer's thirty out of the tank, to the ground water; and the
+    // purifier's fifty into it from behind.
+    assert!(machine(&w.s, w.printer).watered);
+    assert_eq!(w.s.world.ground_water, ground + 30);
+    assert_eq!(held(&w.s, w.purifier), (500 - 30 + 50, 0));
+    assert_eq!(held(&w.s, w.printer), (0, 0));
+}
+
+/// `docs/09`, The network step, 3 and 4 (Q73): a building with a need
+/// is not watered before the networks are served. Just unflooded, it is
+/// watered or dry as its own network's needs pass leaves it, and dry
+/// until then to whatever asks first.
+#[test]
+fn a_building_with_a_need_just_unflooded_waits_on_its_networks_needs() {
+    // A printer that needs thirty parts a tick, on a pump on a pit: the
+    // tick after the flood its need is tried, and met.
+    let mut s = sim_with(thirsty(30, 0));
+    let (lake, _, p) = printer_on_a_pit(&mut s, 1000);
+    flood_and_unflood(&mut s, p);
+    let before = water(&s, lake);
+    step(&mut s, 1);
+    assert!(machine(&s, p).watered);
+    assert_eq!(water(&s, lake), before - 30);
+    // With nothing to meet it, it is tried and is dry: being unflooded
+    // waters nothing that has a need.
+    flood_and_unflood(&mut s, p);
+    put(&mut s, lake, 0);
+    step(&mut s, 3);
+    assert!(!machine(&s, p).flooded && !machine(&s, p).watered);
+
+    // A purifier with a need of its own, its inlet's network served
+    // first: that network finds it dry still and it passes nothing, the
+    // network it stands on then meets its need from the printer's tank,
+    // and it passes water from the next tick.
+    let mut w = works(|data| row(data, "purifier").water_drain = 10);
+    fill(&mut w.s, w.printer, 1000, 0);
+    flood_and_unflood(&mut w.s, w.purifier);
+    assert!(w.lifting < w.printer, "the inlet's is the lower label");
+    let (lake, tank) = (water(&w.s, w.lake), held(&w.s, w.purifier).0);
+    step(&mut w.s, 1);
+    assert_eq!(water(&w.s, w.lake), lake, "it waited its turn");
+    assert!(machine(&w.s, w.purifier).watered, "and its need was met");
+    assert!(
+        held(&w.s, w.purifier).0 <= tank,
+        "nothing drawn into its tank"
+    );
+    step(&mut w.s, 1);
+    assert_eq!(water(&w.s, w.lake), lake - 50);
 }
 
 /// `docs/02`, Actions: `pour(dir)` is a spout's or a purifier's, and a
