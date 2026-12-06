@@ -32,8 +32,9 @@ their `[game]` row plus `factor.traverse` per element returned
 `dist²(u.pos, q) ≤ vision²` for `u`'s model and the line of sight from
 `u.pos` to `q` is clear, by `03`'s ray-walk. **Hearing**: `u` hears a sound
 at `s` with loudness `L` if `dist²(u.pos, s) ≤ (hearing + L)²`. Both ranges
-are per model in data. A dark building (`08`) sees and hears nothing, and
-adds nothing to either query.
+are per model in data. A building that is stopped — dark (`08`), dry
+(`09`) or clogged (`10`) — sees and hears nothing, and adds nothing to
+either query.
 
 ## Sounds
 

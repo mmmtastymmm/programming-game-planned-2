@@ -409,5 +409,5 @@ wait = 0
 log = 0
 rename = 0
 set_color = 0
-# a spout's alone, and a building's calls take nothing
+# a spout's and a purifier's, and a building's calls take nothing
 pour = 0

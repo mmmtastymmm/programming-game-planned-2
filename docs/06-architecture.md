@@ -29,8 +29,8 @@ Rulings this doc owns, moved here from the overview when it was written.
   program can read about a tile and never what a machine does: the player
   authors programs and marks the map, and never commands a machine. Every
   command carries its sender and its tick; one that cannot apply is
-  dropped. A plan is of four kinds — paint, overlay, building and, as Q62
-  rules, wire. What a mark is and does is [02-machines](02-machines.md)'s
+  dropped. A plan is of six kinds — paint, overlay, building and, as Q62,
+  Q65 and Q67 rule, wire, ground and pipe. What a mark is and does is [02-machines](02-machines.md)'s
   and [03-world](03-world.md)'s.
 - **A fixed delay, and a stall for a late peer (Q12).** A command entered
   at tick `t` is agreed for `t + delay`, a tuning constant in ticks fixed
@@ -79,6 +79,8 @@ Rulings this doc owns, moved here from the overview when it was written.
 flowchart LR
   lang["lang — the interpreter (01)"] --> sim["sim — the world (02, 03)"]
   sim --> render["render — Bevy: driver, snapshot, input"]
+  lang --> render
+  lang --> replay
   sim --> replay["replay — headless driver, fixtures, CI"]
   net["net — peers and the command log"] --> render
   net --> replay
@@ -92,8 +94,8 @@ flowchart LR
 | `lang` | nothing | the interpreter [01-language](01-language.md) specifies: the loader, the evaluator, the interrupt machinery, `num` | none |
 | `sim` | `lang` | the world: tiles, machines, the tick loop, the state hash, the snapshot; the game builtins `02` names, which it registers with `lang` | none |
 | `net` | `sim`'s command types only | the command log as a data structure and its exchange between peers: stamping, the per-tick sets, the stall | none in anything it sends |
-| `render` | `sim`, `net`, `replay`, Bevy | the driver, the ECS built from snapshots, interpolation, input, the editor, the mark tools, the log view, the debugger driving forks and replays played on one (Q55) — what each shows is [07-interface](07-interface.md)'s | yes, and only here |
-| `replay` | `sim`, `net` | the headless driver: runs a `(map, command log)` to a hash stream; the replay's file format, the saver's team in it (Q55), which `render` writes when a match ends (Q36); building a fork from a replay; the golden fixtures; the determinism suite; the cross-architecture check | none |
+| `render` | `sim`, `net`, `replay`, `lang`, Bevy | the driver, the ECS built from snapshots, interpolation, input, the editor, the mark tools, the log view, the debugger driving forks and replays played on one (Q55) — what each shows is [07-interface](07-interface.md)'s | yes, and only here |
+| `replay` | `sim`, `net`, `lang` | the headless driver: runs a `(map, command log)` to a hash stream; the replay's file format, the saver's team in it (Q55), which `render` writes when a match ends (Q36); building a fork from a replay; the golden fixtures; the determinism suite; the cross-architecture check | none |
 
 **The arrow that does not exist** is any edge into `sim` or `lang` from
 `render`. The compiler enforces it: `sim` has no `render` dependency, and a
@@ -270,7 +272,7 @@ A **command** is:
   never ambiguous.
 - **Validation at submission** refuses what can never apply — a tile off
   the map, a step not in the list, a `Deploy` naming a deployment other
-  than `bot`, `printer`, `depot`, `solar`, `charger`, `pump`, `tank` or
+  than `bot`, `printer`, `depot`, `solar`, `charger`, `pump`, `tank`,
   `spout`, `incinerator` or `purifier` (Q42, Q62, Q67, Q69), a bundle
   that fails
   to load (`01`) — so the log holds only commands every peer would accept.

@@ -59,6 +59,13 @@ each row there that touches water cites this doc for the rule.
   of a match is still a fixed amount. A printer has a **well** that
   covers its own need, so a team that lays no pipe still prints. Pipes
   take no account of height, and bots carry no water.
+- **A building with no need is watered as the network step begins
+  (Q73, amending Q67 and Q69).** Before any network is served, every
+  building of the team that is not flooded and has no need for water is
+  watered; only a building with a need waits on its own network's
+  needs. So a building that has just unflooded is no longer dry to
+  whatever asks before its network's turn, and the order the networks
+  are served in does not decide whether a purifier passes water.
 
 ## Water on a tile
 
@@ -297,7 +304,11 @@ for each team in order:
    flooded, or has no wet tile beside it has none, and lifts nothing
    this tick; being dry does not stop a pump. A pump with a source may lift up to its `pump_rate` in the
    tick, and never more than its source holds at the moment it lifts.
-3. **Each network is served**, networks in ascending label, three times
+3. **Each building with no need is watered** (Q73): every building of
+   the team that is not flooded and has no need for water, on a network
+   or on none, before any network is served. What step 4 finds for it
+   is the same.
+4. **Each network is served**, networks in ascending label, three times
    over. Wherever water is **drawn**, it is lifted by the network's
    pumps in ascending entity id, each as far as step 2 allows, and what
    they cannot give is taken from its tanks in ascending entity id.
@@ -319,7 +330,7 @@ for each team in order:
 
    A **flooded** building takes no part: it is dry without being tried,
    and its tank neither gives nor is filled. It is still on its network.
-4. **The figures are kept**: for each network its label and four sums
+5. **The figures are kept**: for each network its label and four sums
    over its buildings — `supply`, the `pump_rate` of every pump that had
    a source; `drain`, every need; `stored`, the water its tanks hold
    after the step; and `capacity`, the tanks' — as team state, in the

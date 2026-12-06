@@ -7,8 +7,8 @@ plan meet the world, and patching it under fire, is the game.
 
 Unlike the other numbered docs, `00-overview.md` stays a single file — it is
 short by construction, and splitting a pitch defeats it. It owns the
-pitch-level rulings below and nothing more specific; as `01`–`06` get written,
-rulings that belong to them move there.
+pitch-level rulings below and nothing more specific; a ruling that belongs
+to a numbered doc lives there.
 
 ## Architecture, fixed before the design
 
@@ -108,7 +108,8 @@ pass.
   film that dries only unfed, a spring's head and a sink's sill, and
   water written in levels) and Q67 (water piped between buildings:
   networks served oldest first, dry buildings, pumps, tanks, spouts,
-  pipes and aqueducts) are its Decided entries, and they are not
+  pipes and aqueducts) and Q73 (a building with no need watered as
+  the network step begins) are its Decided entries, and they are not
   repeated here.
 - **Waste's ruling lives in [10-waste](10-waste.md)** — Q69 (buildings
   that make waste and clog on it, bots that haul it to a landfill, a
@@ -133,8 +134,11 @@ pass.
   clear, amending Q37), Q45, Q47 and Q48 (a team shown by lights and trim),
   Q46 (a bot's id on its top), Q50, Q51 and Q54 (plan previews), Q53 (the
   starter library), Q55 (the debugger and what-if), Q57 and Q58 (a name's
-  hover and going to its definition), Q62 (power on the map) and Q60 (a
-  replay's version) are its Decided entries, and they are not repeated
+  hover and going to its definition), Q61 (type errors underlined), Q62
+  (power on the map), Q65 and Q71 (height and water on the map, and
+  ground drawn as slopes), Q67 (the water network on the map), Q69
+  (waste on the map), Q70 (the map's views) and Q60 (a replay's
+  version) are its Decided entries, and they are not repeated
   here.
 - **The opposition's ruling lives in [04-opposition](04-opposition.md)** —
   Q4 (PvE before PvP) and Q29 (the roster) are its Decided entries — and
@@ -173,7 +177,8 @@ map from question to doc. **Every numbered doc is written** —
 [01-language](01-language.md), [02-machines](02-machines.md),
 [03-world](03-world.md), [04-opposition](04-opposition.md),
 [05-progression](05-progression.md), [06-architecture](06-architecture.md),
-[07-interface](07-interface.md), [08-power](08-power.md) and
-[09-water](09-water.md) — and the table
+[07-interface](07-interface.md), [08-power](08-power.md),
+[09-water](09-water.md), [10-waste](10-waste.md) and
+[11-air](11-air.md) — and the table
 above, not this sentence, is the authority on what blocks the rest: earlier
 passes misread `01` as having a single blocker while it had three.

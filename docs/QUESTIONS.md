@@ -91,7 +91,10 @@ and answered in one commit, amends Q21, Q37, Q62 and Q69, and is
 [11-air](11-air.md)'s and `07`'s, with entries in `02`, `03`, `06`,
 `08` and `10`. Q71 — ground a step apart drawn as one slope, in place
 of a ramp — was opened and answered in one commit, amends Q65, and is
-`07`'s. The
+`07`'s. Q72 — `pick` passing over a deposit or a depot that holds
+none — was raised by I17, amends Q22, and is `02`'s; Q73 — a building
+with no need watered as the network step begins — was raised by I19,
+amends Q67 and Q69, and is `09`'s. The
 rulings of Q7, Q9, Q21,
 Q22, Q23, Q24, Q25, Q30, Q42, Q43, Q62 and Q65 are
 [02-machines](02-machines.md)'s Decided entries, `docs/03` cites Q21 and
@@ -114,8 +117,9 @@ attached to the commit that changed it.
 [02-machines](02-machines.md), [03-world](03-world.md),
 [04-opposition](04-opposition.md), [05-progression](05-progression.md),
 [06-architecture](06-architecture.md), [07-interface](07-interface.md),
-[08-power](08-power.md), which Q62 added, and [09-water](09-water.md),
-which Q65 added,
+[08-power](08-power.md), which Q62 added, [09-water](09-water.md),
+which Q65 added, [10-waste](10-waste.md), which Q69 added, and
+[11-air](11-air.md), which Q70 added,
 each with the rulings it waited on as its Decided entries or citing them
 from `02`. `02` opened Q24 and `04` opened Q29 in the writing, and both are
 answered; `05` was written from Q30, opened and answered for it, and
