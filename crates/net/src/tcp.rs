@@ -1,8 +1,9 @@
 //! The one transport: TCP, a star. The host listens, assigns each joiner
-//! a team, and relays every set, hash and goodbye it receives to the other
-//! joiners, so each peer speaks to one socket and every peer sees every
-//! set. A reader thread per connection turns frames into [`Event`]s on a
-//! channel the driver polls; the driver thread never blocks on a socket.
+//! a team, and relays every set, hash and goodbye a joiner says as that
+//! team to the other joiners, so each peer speaks to one socket and every
+//! peer sees every set. A reader thread per connection turns frames into
+//! [`Event`]s on a channel the driver polls; the driver thread never
+//! blocks on a socket.
 //!
 //! The handshake is synchronous and happens before a match starts:
 //! [`host`] returns once every remote team has connected, and [`join`]
@@ -12,7 +13,7 @@ use crate::exchange::{Event, Exchange};
 use crate::wire::{Message, PROTOCOL, read_frame, write_frame};
 use sim::TeamId;
 use std::io::{BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -55,11 +56,13 @@ fn write_to(w: &Writer, m: &Message) {
 }
 
 /// Read frames from `stream` until it ends or errs, forwarding each to
-/// `tx` and, on the host, to every other link. Every exit reports the loss
-/// of `team` — the sets it carried are not coming.
+/// `tx` and, on the host, to every other link. `team` is the one team the
+/// socket may speak as: on the host, the joiner's; a joiner's socket
+/// carries the host and everyone it relays, so none. Every exit reports
+/// the loss of `lost_means` — the sets it carried are not coming.
 fn reader(
     stream: TcpStream,
-    team: TeamId,
+    team: Option<TeamId>,
     tx: Sender<Event>,
     relay: Arc<Vec<Link>>,
     lost_means: Vec<TeamId>,
@@ -68,11 +71,18 @@ fn reader(
     // A clean end and an error both mean the same thing here: the peer is
     // gone, and the sets it carried are not coming.
     while let Ok(Some(m)) = read_frame(&mut r) {
-        // The host relays what a joiner says to the other joiners; a
-        // joiner has nobody to relay to.
         if let Some(sender) = m.sender() {
+            // A joiner speaks as itself. What it says as another team goes
+            // to nobody, and ends the reading as a frame that will not
+            // decode does; the host hangs up, so the joiner hears of it.
+            if team.is_some_and(|t| t != sender) {
+                let _ = r.get_ref().shutdown(Shutdown::Both);
+                break;
+            }
+            // The host relays what a joiner says to the other joiners; a
+            // joiner has nobody to relay to.
             for l in relay.iter() {
-                if l.team != team && sender != l.team {
+                if Some(l.team) != team {
                     write_to(&l.writer, &m);
                 }
             }
@@ -85,9 +95,11 @@ fn reader(
         let _ = tx.send(Event::Lost(t));
     }
     // The other joiners hear the goodbye the host cannot say otherwise.
-    for l in relay.iter() {
-        if l.team != team {
-            write_to(&l.writer, &Message::Bye { sender: team });
+    if let Some(team) = team {
+        for l in relay.iter() {
+            if l.team != team {
+                write_to(&l.writer, &Message::Bye { sender: team });
+            }
         }
     }
 }
@@ -165,7 +177,7 @@ pub fn host_on(
         let _ = stream.set_nodelay(true);
         let tx = tx.clone();
         let relay = relay.clone();
-        thread::spawn(move || reader(stream, team, tx, relay, vec![team]));
+        thread::spawn(move || reader(stream, Some(team), tx, relay, vec![team]));
     }
     let links = relay
         .iter()
@@ -249,15 +261,7 @@ pub fn join(
     ));
     let (tx, rx) = channel();
     let lost_means = peers.clone();
-    thread::spawn(move || {
-        reader(
-            stream,
-            TeamId(u32::MAX),
-            tx,
-            Arc::new(Vec::new()),
-            lost_means,
-        )
-    });
+    thread::spawn(move || reader(stream, None, tx, Arc::new(Vec::new()), lost_means));
     Ok(Session {
         me,
         peers,
@@ -404,6 +408,59 @@ mod tests {
             a_saw.contains(&Event::Message(Message::Bye { sender: TeamId(2) })),
             "{a_saw:?}"
         );
+    }
+
+    /// P18: the host takes a joiner's word for itself and no other team.
+    /// What a joiner says under another's name reaches neither the host's
+    /// driver nor a joiner, and the one who said it is lost.
+    #[test]
+    fn a_joiner_speaking_as_another_team_is_relayed_to_nobody_and_is_lost() {
+        let teams = [TeamId(0), TeamId(1), TeamId(2), TeamId(3)];
+        let (h, addr) = start_host(vec![TeamId(1), TeamId(2), TeamId(3)]);
+        let mut a = connect(addr, &teams);
+        let mut b = connect(addr, &teams);
+        let mut c = connect(addr, &teams);
+        let mut host = h.join().unwrap();
+        assert_eq!((a.me, b.me, c.me), (TeamId(1), TeamId(2), TeamId(3)));
+
+        // Team 1 speaks as team 2. A socket delivers in order, so a
+        // goodbye arriving first is a set that was never relayed.
+        a.send(&Message::Set {
+            sender: TeamId(2),
+            tick: 4,
+            commands: vec![Command::new(4, TeamId(2), 0, CommandKind::SetSpeed(2))],
+        });
+        let bye = Event::Message(Message::Bye { sender: TeamId(1) });
+        assert_eq!(collect(&mut c, 1), vec![bye.clone()]);
+        assert_eq!(collect(&mut b, 1), vec![bye]);
+        assert_eq!(collect(&mut host, 1), vec![Event::Lost(TeamId(1))]);
+        // The host hung up on it: it hears no more of the match.
+        assert_eq!(
+            collect(&mut a, 3),
+            vec![
+                Event::Lost(TeamId(0)),
+                Event::Lost(TeamId(2)),
+                Event::Lost(TeamId(3))
+            ]
+        );
+
+        // A joiner speaking as itself is still heard by everyone left.
+        let set = Message::Set {
+            sender: TeamId(3),
+            tick: 4,
+            commands: vec![],
+        };
+        c.send(&set);
+        assert_eq!(collect(&mut host, 1), vec![Event::Message(set.clone())]);
+        assert_eq!(collect(&mut b, 1), vec![Event::Message(set)]);
+
+        // Team 2 speaks as the host, to say it has left.
+        b.send(&Message::Bye { sender: TeamId(0) });
+        assert_eq!(
+            collect(&mut c, 1),
+            vec![Event::Message(Message::Bye { sender: TeamId(2) })]
+        );
+        assert_eq!(collect(&mut host, 1), vec![Event::Lost(TeamId(2))]);
     }
 
     #[test]
