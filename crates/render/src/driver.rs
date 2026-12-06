@@ -576,6 +576,31 @@ impl Driver {
                     if !self.remote_peers.contains(&sender) {
                         continue;
                     }
+                    // A sender's set for a tick is taken once, and before
+                    // the tick runs (`docs/06`, The command log): no
+                    // honest peer sends another, and nothing of one enters
+                    // the log, which holds what every peer applied. Tick 0
+                    // is never stepped: its set has run once tick 1 has.
+                    let refused = if self.tick > 0 && tick <= self.tick {
+                        Some("the tick has already run")
+                    } else if self.log.has_set(sender, tick) {
+                        Some("its set for that tick is already in hand")
+                    } else {
+                        None
+                    };
+                    if let Some(why) = refused {
+                        let report = format!(
+                            "team {} sent a set for tick {tick} this peer refuses: {why}",
+                            sender.0
+                        );
+                        self.events.push(report.clone());
+                        self.desync.get_or_insert(Desync {
+                            tick,
+                            own: None,
+                            report,
+                        });
+                        return;
+                    }
                     for c in &commands {
                         let checked = match &self.engine {
                             Engine::Match(sim) => sim.validate(c),
@@ -1590,6 +1615,82 @@ mod tests {
             a.events
         );
         assert!(a.desync.is_none());
+    }
+
+    /// P18: a sender's set for a tick is taken once. A second is a desync
+    /// naming the sender and the tick, and nothing of it enters the log,
+    /// so the replay saved holds what the peers applied and no more.
+    #[test]
+    fn a_second_set_for_a_tick_is_refused_and_the_replay_is_as_it_was() {
+        let (mut a, mut end) = against_the_test();
+        for _ in 0..5 {
+            a.advance(0.1);
+            answer(&mut end);
+        }
+        // Team 1's set for a tick A has neither run nor been answered for.
+        let ahead = a.tick + 5;
+        let first = Command::new(ahead, TeamId(1), 0, CommandKind::SetSpeed(2));
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: ahead,
+            commands: vec![first.clone()],
+        });
+        a.advance(0.0);
+        assert!(a.desync.is_none(), "{:?}", a.desync);
+        assert_eq!(a.log.sets_for(ahead), vec![first.clone()]);
+        let before = a.replay();
+
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: ahead,
+            commands: vec![Command::new(ahead, TeamId(1), 0, CommandKind::SetSpeed(5))],
+        });
+        a.advance(0.0);
+        let desync = a.desync.clone().expect("a second set is a desync");
+        assert_eq!((desync.tick, desync.own), (ahead, None));
+        assert!(
+            desync.report.contains("team 1")
+                && desync.report.contains(&format!("tick {ahead}"))
+                && desync.report.contains("already in hand"),
+            "{desync:?}"
+        );
+        assert!(a.events.contains(&desync.report), "{:?}", a.events);
+        assert_eq!(a.log.sets_for(ahead), vec![first]);
+        assert_eq!(a.replay().commands, before.commands);
+    }
+
+    /// P18: a set for a tick this peer has already run is refused the same
+    /// way — the last tick run, and tick 0 once tick 1 has run, since tick
+    /// 0 is never stepped and its set applied with tick 1's.
+    #[test]
+    fn a_set_for_a_tick_already_run_is_refused_and_the_replay_is_as_it_was() {
+        for opening in [false, true] {
+            let (mut a, mut end) = against_the_test();
+            for _ in 0..5 {
+                a.advance(0.1);
+                answer(&mut end);
+            }
+            // Team 1's opening set, empty, was taken with tick 0 unrun.
+            assert!(a.tick >= 3 && a.desync.is_none(), "{:?}", a.desync);
+            let ran = if opening { 0 } else { a.tick };
+            let before = a.replay();
+            end.send(&Message::Set {
+                sender: TeamId(1),
+                tick: ran,
+                commands: vec![Command::new(ran, TeamId(1), 0, CommandKind::SetSpeed(2))],
+            });
+            a.advance(0.0);
+            let desync = a.desync.clone().expect("a set for a tick run is a desync");
+            assert_eq!((desync.tick, desync.own), (ran, None));
+            assert!(
+                desync.report.contains("team 1")
+                    && desync.report.contains(&format!("tick {ran}"))
+                    && desync.report.contains("already run"),
+                "{desync:?}"
+            );
+            assert!(a.events.contains(&desync.report), "{:?}", a.events);
+            assert_eq!(a.replay().commands, before.commands);
+        }
     }
 
     #[test]
