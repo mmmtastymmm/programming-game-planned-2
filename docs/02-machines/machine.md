@@ -66,13 +66,17 @@ classDiagram
     plans()
     painted()
     overlaid()
+    flooded
     power()
     wires()
+    water()
+    pipes()
   }
   class bot {
     load
     color
     flat
+    pace
     move()
     move_to()
     pick()
@@ -89,11 +93,25 @@ classDiagram
     unoverlay()
     wire()
     unwire()
+    pipe()
+    unpipe()
+    dig()
+    fill()
+    mine()
+    dump()
   }
   class building {
     store
     powered
     grid
+    water
+    tank
+    watered
+    network
+    clogged
+    fouled
+    dirt
+    burning
   }
   class printer {
     printing
@@ -103,6 +121,26 @@ classDiagram
   class charger
   class pylon {
     runs no program
+  }
+  class pump
+  class tank
+  class spout {
+    pouring
+    pour()
+  }
+  class aqueduct {
+    runs no program
+  }
+  class landfill {
+    runs no program
+  }
+  class composter {
+    runs no program
+  }
+  class incinerator
+  class purifier {
+    pouring
+    pour()
   }
   class site {
     runs no program
@@ -114,6 +152,14 @@ classDiagram
   building <|-- solar
   building <|-- charger
   building <|-- pylon
+  building <|-- pump
+  building <|-- tank
+  building <|-- spout
+  building <|-- aqueduct
+  building <|-- landfill
+  building <|-- composter
+  building <|-- incinerator
+  building <|-- purifier
   building <|-- site
 ```
 
@@ -125,7 +171,7 @@ carries a team and a position like any building.
 | Model | Moves | Store | Made by | Does |
 |---|---|---|---|---|
 | `bot` | yes | none; a **load** up to its capacity | a printer, in `print_ticks`, under the team's cap | senses, moves, picks, drops, builds, wires, recharges; its calls cost charge (`08`) |
-| `printer` | no | capacity zero | the map, one on each starting tile at tick 0 (`03`); then a bot's `build`, at a price rising with the team's printers and printer sites (Q42) | senses; prints by turns and defends itself, by rule; raises the cap by `bots_per_printer`; generates, and recharges bots (`08`) |
+| `printer` | no | no ore; a small capacity for `waste`, which it makes (Q69) | the map, one on each starting tile at tick 0 (`03`); then a bot's `build`, at a price rising with the team's printers and printer sites (Q42) | senses; prints by turns and defends itself, by rule; raises the cap by `bots_per_printer`; generates, and recharges bots (`08`) |
 | `depot` | no | capacity per kind, large | a bot's `build` | senses, holds |
 | `solar` | no | capacity zero | a bot's `build` (Q62) | senses; generates, by rule (`08`) |
 | `charger` | no | capacity zero | a bot's `build` (Q62) | senses; holds charge and recharges bots, by rule (`08`) |

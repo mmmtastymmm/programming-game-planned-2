@@ -55,27 +55,33 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   unknown; tiles sort by row then column. The memory table, per team and per
   tile, is the first sensing data in the state hash. `03` says what a tile
   and its terrain are; `06` places the pass in the tick loop.
-- **One resource today, gathered by bots from deposits that regrow, carried
-  to buildings that hold it, and spent from where it is held (Q22).**
-  Resources are a table keyed by kind, holding `ore` and, as Q65 added,
-  `earth` (`03`), and every capacity,
+- **Ore is gathered by bots from deposits that regrow, carried to buildings
+  that hold it, and spent from where it is held (Q22; Q65 added earth and
+  Q69 waste).**
+  Resources are a table keyed by kind, holding `ore`, as Q65 added,
+  `earth` (`03`), and, as Q69 added, `waste` (`10`), and every capacity,
   cost, load and deposit amount is a map from kind to `num`, so a second
   resource is a data row. Deposits are terrain with an amount, a cap and a
   regrowth rate per tick, remembered by Q21 as last seen. A bot has a
   capacity and a load, `pick`s from an adjacent deposit or depot and
   `drop`s into an adjacent building, and carries while doing anything else.
-  Every building has a store with a capacity per kind: the printer's is
-  zero, since Q23 made prints free; the **depot** is a building whose store
+  Every building has a store with a capacity per kind: the printer's
+  holds no ore, since Q23 made prints free, and a little waste, which
+  it makes as it prints (Q69; `10`); the **depot** is a building whose store
   is large and whose purpose is to hold. A `build` places a site with a
   store whose capacity is the building's price (Q42's bullet below); bots
   fill it, construction runs for the build time, and the building appears
   with an empty store. Nothing starts stocked and nothing spends from a
-  store it does not own; ore goes into sites and depots only. The building
-  list holds printer, depot and, as Q62 added, solar, charger and pylon;
+  store it does not own; ore goes into sites and depots only, and waste
+  into any building with room for it (Q69). The building list holds
+  printer, depot and, as Q62 added, solar, charger and pylon, as Q67
+  added, pump, tank, spout and aqueduct (`09`), and, as Q69 added,
+  landfill, composter, incinerator and purifier (`10`);
   the numbers are tuning in data; `03` defines deposits and places them.
 - **Printing costs time and power, never ore; building costs resources
   (Q23, as Q62 amended).** A printer prints one bot per print time and
-  consults no store; a `drop` into a printer is a fault; a print drains
+  consults no store; a `drop` of ore into a printer is a fault, and
+  waste alone goes into one (Q69; `10`); a print drains
   its printer's power while it runs (`08`). The printer itself is built for ore like any building
   (Q42), so the economy prices the objective as well as depots. Q9's priced
   print and Q22's opening stock and printer store are withdrawn; Q23's own
@@ -111,8 +117,10 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   for spare power went with Q59
   (Q62). Nothing converts a printer. A team is out at the end
   of any tick it has no printer, whatever sites, bots or ore it holds
-  (`04`). A team's deployments are `"bot"`, `"printer"`, `"depot"` and, as
-  Q62 added, `"solar"` and `"charger"`, and nothing else. Q31 and Q40 are withdrawn and
+  (`04`). A team's deployments are `"bot"`, `"printer"`, `"depot"`, as
+  Q62 added, `"solar"` and `"charger"`, as Q67 added, `"pump"`,
+  `"tank"` and `"spout"`, and, as Q69 added, `"incinerator"` and
+  `"purifier"`, and nothing else. Q31 and Q40 are withdrawn and
   have no entry here.
 - **Printers defend themselves (Q30, as Q42 amended, which withdrew
   conversion).** Every printer deals `defence_damage` each tick to every
@@ -130,9 +138,11 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   `attack_damage` health when the action completes, landed in the tick's
   damage step; both numbers are per model in data and start at one. Anything
   with health is a target, on any team. An attack is loud. No building
-  attacks — a printer's defence (Q30) is a rule, not an attack — nothing
-  repairs, and the world deals no damage; each is a new question number if
-  wanted.
+  attacks — a printer's defence (Q30) is a rule, not an attack — and
+  nothing repairs; each is a new question number if wanted. The world
+  dealt no damage when this was ruled, and has since been given some: a
+  fall and a flood (Q65; `03`, `09`), waste underfoot and fouled water
+  (Q69; `10`), and smog (Q70; `11`).
 - **Power is stored in batteries and shared across grids (Q62, which
   withdrew Q59, as Q63 amended).** The ruling and every rule of it are
   [08-power](../08-power.md)'s and are not repeated here. This doc carries
@@ -153,6 +163,13 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   `aqueduct`; the attributes `water`, `tank`, `watered`, `network` and
   `pouring`; the senses `water()` and `pipes()`; and the actions `pipe`,
   `unpipe` and `pour`.
+- **`pick` takes from what holds some (Q72, amending Q22).** A bot's
+  `pick(kind)` chooses among the adjacent deposits and depots that hold
+  some of the kind — deposits before depots, in the order it always had
+  — and is a `ValueError` only where none holds any or the bot has no
+  room for it. A deposit mined out, or an empty depot, no longer stands
+  between a bot and a stocked one beside it; `pick("waste")` already
+  went so (Q69).
 - **Buildings make waste, and bots haul it (Q69).** The ruling is
   [10-waste](../10-waste.md)'s. This doc carries the rows it adds to a
   machine: the resource `waste`; the models `landfill`, `composter`,

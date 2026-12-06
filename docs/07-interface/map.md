@@ -59,6 +59,20 @@ clears only when those machines fault again or die.
   snapshot also shows, sites excluded. The renderer works the pairs out from the positions and the
   span in data, and draws the lines above machines, since bots pass under
   them.
+- **Water** (Q67): a pump is a low drum, a tank a drum with a band of
+  water round it that rises with what it holds, a spout a post whose arm
+  swings to the way it pours, with a stream while it does, and an
+  aqueduct an arch, each with a lamp in its team's color. A team's pipe
+  is drawn as its wire is, wider and in water's color, and an
+  aqueduct's joins as a pylon's lines. A dry building, and a flooded
+  machine (Q65), carries a mark beside the power mark's place.
+- **Waste** (Q69): a landfill, a composter, an incinerator and a
+  purifier have bodies of their own, each with a lamp in its team's
+  color: the first three show how full they are, an incinerator when it
+  burns (Q70) and a purifier which way it passes water. A clogged
+  building and a fouled one each carry a mark beside the power mark's
+  place. Waste on the ground is a heap that grows with its amount, and
+  dirty water takes a murk that deepens with its dirt.
 - **Health:** a bar over the machine for a few seconds after any change.
 - **Fault:** the mark above.
 - **Fog:** as Q21 rules — a machine on a remembered tile is drawn as last
@@ -67,11 +81,14 @@ clears only when those machines fault again or die.
 ## Marks
 
 The tools window is a strip (Q37): a row of the building models a plan may
-name (`printer`, `solar`, `charger` and `pylon` among them, Q42, Q62), a row of the eight paint
+name (`printer`, `solar`, `charger` and `pylon` among them, Q42, Q62, with
+Q67's four and Q69's four, the entries past the ninth armed by a click), a row of the eight paint
 colors, a row of the overlay labels in data (Q10, Q26, Q27), each row
 ending in a *clear* — the plan to empty that slot — and a row holding the
-**wire** tool and its *clear* (Q62), and a **ground** row (Q65). `B`,
-`P`, `O`, `C` — for cable, since `W` pans the camera — and `G` pick a row
+**wire** tool and its *clear* (Q62), a row holding the **pipe** tool
+and its *clear* (Q67), and a **ground** row (Q65). `B`,
+`P`, `O`, `C` — for cable, since `W` pans the camera — `T`, for the
+pipe, and `G` pick a row
 and `1`–`9` an entry; a click arms a
 tool, `Esc` or a second click disarms it.
 

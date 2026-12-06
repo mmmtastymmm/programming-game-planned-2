@@ -267,7 +267,7 @@ refuses data in which `grains` is nothing.
 ## What this doc leaves open
 
 - **Waste moved by anything but a bot**: a pipe or a belt for it.
-- **Something back from compost**, and smoke from an incinerator.
+- **Something back from compost.**
 - **Waste that slides downhill**, or dirt that spreads through still
   water.
 - **Dirty water that hurts a bot**, and waste that hurts a building it

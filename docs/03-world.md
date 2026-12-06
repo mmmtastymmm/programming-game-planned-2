@@ -73,7 +73,7 @@ Every tile holds exactly:
 |---|---|
 | `terrain` | one of the two terrain kinds below; `rock` becomes `ground` when mined, and nothing else changes it (Q65) |
 | `height` | a whole number of levels from zero to `height.max` in data, from the map; changed a level at a time by `dig` and `fill` (Q65) |
-| `water` | the parts of water standing on it, a whole number, a thousand to a level, zero on rock; changed only by the water step (Q65, Q66; `09`) |
+| `water` | the parts of water standing on it, a whole number, a thousand to a level, zero on rock; changed by the water step and, where a pump lifts or a spout pours, by the network step before it (Q65, Q66, Q67; `09`) |
 | `spring`, `sink` | each the rate of the spring or the sink on the tile, or `None`, with a spring's head and a sink's sill where they have one; from the map and fixed (Q65, Q66; `09`) |
 | `deposit` | a `dict` of resource kind to amount, or `None`; on any passable tile the map puts one on |
 | `paint` | the tile's one paint, a color from `deployment.colors` in data or `None`; influences nothing |
@@ -103,7 +103,8 @@ building; `unpaint`, `unoverlay` and `deconstruct` (`02`) empty them, and a
 plan with a value does the emptying first. A tile is never destroyed, so
 the second cause of `death` that `02` reserves for this doc **does not
 occur**: a machine dies of damage or not at all. Deposits change amount and
-nothing else. A tile's `water` changes only in the water step (`09`).
+nothing else. A tile's `water` changes in the water step and, under a
+pump or a spout, in the network step before it (`09`).
 
 ## Terrain
 
@@ -352,7 +353,9 @@ another's, and the first map does.
 
 `docs/06` owns the tick loop. This doc needs from it only the order of the
 passes at a tick's end: after every machine's slice, first **regrowth**,
-then the **water step** (`09`), then the **vision pass** (Q21). That way a
+then the **waste step** (`10`), the **network step** and the **water
+step** (`09`) and the **smog step** (`11`), then the **vision pass**
+(Q21). That way a
 deposit's remembered amount is the amount after this tick's growth, and a
 tile's remembered water is the water after this tick's flow, which is
 what a machine that saw it this tick would have seen.
