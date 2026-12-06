@@ -3,8 +3,8 @@
 //! change names the rule it broke.
 
 use lang::Num;
-use sim::world::{MachineRecord, Model, TileMemory, TileState};
-use sim::{Command, CommandKind, Data, Map, PlanKind, Sim, TeamId, TilePos, bundle_of};
+use sim::world::{Effect, MachineRecord, Model, PickSource, TileMemory, TileState};
+use sim::{Command, CommandKind, Data, EntityId, Map, PlanKind, Sim, TeamId, TilePos, bundle_of};
 use std::collections::BTreeSet;
 
 /// 9 by 7, origin at the centre: x in -4..=4, y in -3..=3. Team 0 starts
@@ -348,6 +348,222 @@ fn ore_is_picked_dropped_into_a_site_and_the_site_becomes_a_depot() {
         depot.store["ore"] > Num::ZERO,
         "the bots stopped hauling into the depot"
     );
+}
+
+/// The deposit beside team 0's start, and the tile east of it, where a
+/// bot placed by fiat has room for a depot north, east and south of it.
+const DEPOSIT: TilePos = TilePos::new(-3, 1);
+const BESIDE_DEPOSIT: TilePos = TilePos::new(-2, 1);
+
+fn int(n: i128) -> Num {
+    Num::from_int(n).unwrap()
+}
+
+/// A bot of team 0 placed by fiat.
+fn bot_at(s: &mut Sim, p: TilePos) -> EntityId {
+    s.world.place(Model::Bot, TeamId(0), p, Some("bot".into()))
+}
+
+/// A depot of team 0 placed by fiat at `(x, y)`, holding `amount` of
+/// `kind`.
+fn depot_holding(s: &mut Sim, x: i32, y: i32, kind: &str, amount: i128) -> EntityId {
+    let id = s.world.place(
+        Model::Depot,
+        TeamId(0),
+        TilePos::new(x, y),
+        Some("depot".into()),
+    );
+    s.world
+        .machines
+        .get_mut(&id)
+        .unwrap()
+        .store
+        .insert(kind.into(), int(amount));
+    id
+}
+
+/// Mine the deposit out for good: no ore, and none growing back.
+fn mine_out(s: &mut Sim) {
+    let d = s.world.tile_mut(DEPOSIT).unwrap().deposit.as_mut().unwrap();
+    d.amount.insert("ore".into(), Num::ZERO);
+    d.regrowth.insert("ore".into(), Num::ZERO);
+}
+
+fn ore_in_deposit(s: &Sim) -> Num {
+    s.world
+        .tile(DEPOSIT)
+        .unwrap()
+        .deposit
+        .as_ref()
+        .unwrap()
+        .amount["ore"]
+}
+
+/// What `pick(kind)` did for the bot `id` in the tick it was called in,
+/// the first after this: the source its action takes from, or `None`
+/// where the call was a `ValueError` before any action began — which is
+/// checked here, with the sound a `pick` makes as it begins.
+fn pick_begun(s: &mut Sim, id: EntityId, kind: &str) -> Option<PickSource> {
+    let program = format!(
+        "try:\n    pick('{kind}')\n    log('picked')\nexcept ValueError:\n    log('refused')\nwait(1000)\n"
+    );
+    run(s, vec![deploy(0, "bot", &program)], 1);
+    let m = &s.world.machines[&id];
+    let lines: Vec<&str> = m.log.iter().map(|l| l.text.as_str()).collect();
+    let heard = s
+        .world
+        .sounds_prev
+        .iter()
+        .filter(|snd| snd.cause == "pick")
+        .map(|snd| snd.pos)
+        .collect::<Vec<_>>();
+    match m.action.as_ref().map(|a| (a.name, a.effect.clone())) {
+        Some(("pick", Effect::Pick { kind: k, from })) => {
+            assert_eq!(k, kind);
+            assert!(lines.is_empty(), "{lines:?}");
+            assert_eq!(heard, [m.pos], "a pick sounds as it begins");
+            Some(from)
+        }
+        // Refused in the tick it was called in, and main flow went on to
+        // its `wait`: no pick was begun, and none was heard.
+        Some(("wait", Effect::Wait)) => {
+            assert_eq!(lines, ["refused"]);
+            assert!(heard.is_empty(), "a refused pick made a sound");
+            None
+        }
+        other => panic!("{other:?} {lines:?}"),
+    }
+}
+
+/// The load of `kind` the bot `id` has once a pick begun in the last tick
+/// has completed, `pick_ticks` after it began.
+fn load_after_pick(s: &mut Sim, id: EntityId, kind: &str) -> Num {
+    assert_eq!(s.world.data.model("bot").pick_ticks, 3);
+    run(s, vec![], 2);
+    assert!(s.world.machines[&id].action.is_none(), "still picking");
+    s.world.machines[&id].load[kind]
+}
+
+/// Q72: a deposit that holds none of the kind is passed over, so a
+/// mined-out deposit does not stand between a bot and a stocked depot.
+#[test]
+fn a_pick_beside_an_empty_deposit_takes_from_a_stocked_depot() {
+    let mut s = sim();
+    mine_out(&mut s);
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let depot = depot_holding(&mut s, -2, 2, "ore", 7);
+    assert_eq!(
+        pick_begun(&mut s, bot, "ore"),
+        Some(PickSource::Depot(depot))
+    );
+    assert_eq!(load_after_pick(&mut s, bot, "ore"), int(5), "the pick rate");
+    assert_eq!(s.world.machines[&depot].store["ore"], int(2));
+    assert_eq!(ore_in_deposit(&s), Num::ZERO);
+}
+
+/// Q72: a depot that holds none is passed over too, so the older of two
+/// depots being empty does not keep a bot from the younger.
+#[test]
+fn a_pick_beside_an_empty_depot_of_lower_id_takes_from_a_stocked_one() {
+    let mut s = sim();
+    // No deposit is beside (0, 0).
+    let bot = bot_at(&mut s, TilePos::new(0, 0));
+    let empty = depot_holding(&mut s, 0, 1, "ore", 0);
+    let stocked = depot_holding(&mut s, 1, 0, "ore", 3);
+    let also = depot_holding(&mut s, -1, 0, "ore", 9);
+    assert!(empty < stocked && stocked < also);
+    // Of the two that hold some, the lower id; and what it holds, which
+    // is less than the pick rate.
+    assert_eq!(
+        pick_begun(&mut s, bot, "ore"),
+        Some(PickSource::Depot(stocked))
+    );
+    assert_eq!(load_after_pick(&mut s, bot, "ore"), int(3));
+    let stored = |id| s.world.machines[&id].store["ore"];
+    assert_eq!(
+        (stored(empty), stored(stocked), stored(also)),
+        (Num::ZERO, Num::ZERO, int(9))
+    );
+}
+
+/// Q72: deposits still come before depots, so a bot beside both mines
+/// before it draws down the team's store.
+#[test]
+fn a_pick_beside_a_stocked_deposit_and_a_stocked_depot_takes_from_the_deposit() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let depot = depot_holding(&mut s, -2, 2, "ore", 7);
+    let before = ore_in_deposit(&s);
+    assert_eq!(
+        pick_begun(&mut s, bot, "ore"),
+        Some(PickSource::Deposit(DEPOSIT))
+    );
+    assert_eq!(load_after_pick(&mut s, bot, "ore"), int(5));
+    assert_eq!(s.world.machines[&depot].store["ore"], int(7));
+    assert!(ore_in_deposit(&s) < before, "the deposit did not shrink");
+}
+
+/// Q72: with no source that holds any, the call is a `ValueError` before
+/// it begins — no action, no sound, nothing moved.
+#[test]
+fn a_pick_with_nothing_stocked_beside_it_is_refused_before_it_begins() {
+    let mut s = sim();
+    mine_out(&mut s);
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let north = depot_holding(&mut s, -2, 2, "ore", 0);
+    let east = depot_holding(&mut s, -1, 1, "ore", 0);
+    // A stocked depot two tiles off is not beside it.
+    let far = depot_holding(&mut s, -2, -1, "ore", 7);
+    assert_eq!(pick_begun(&mut s, bot, "ore"), None);
+    run(&mut s, vec![], 3);
+    assert_eq!(s.world.machines[&bot].load["ore"], Num::ZERO);
+    let stored = |id| s.world.machines[&id].store["ore"];
+    assert_eq!(
+        (stored(north), stored(east), stored(far)),
+        (Num::ZERO, Num::ZERO, int(7))
+    );
+    assert_eq!(ore_in_deposit(&s), Num::ZERO);
+}
+
+/// Q72: a bot with no free capacity for the kind is refused before the
+/// pick begins, whatever beside it holds some.
+#[test]
+fn a_pick_by_a_full_bot_is_refused_before_it_begins() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let depot = depot_holding(&mut s, -2, 2, "ore", 7);
+    let cap = s.world.data.model("bot").capacity["ore"];
+    s.world
+        .machines
+        .get_mut(&bot)
+        .unwrap()
+        .load
+        .insert("ore".into(), cap);
+    let before = ore_in_deposit(&s);
+    assert_eq!(pick_begun(&mut s, bot, "ore"), None);
+    assert_eq!(s.world.machines[&bot].load["ore"], cap);
+    assert_eq!(s.world.machines[&depot].store["ore"], int(7));
+    assert_eq!(ore_in_deposit(&s), before, "at its cap, it grew by nothing");
+}
+
+/// Q72 and Q65: no deposit holds earth, so a deposit beside the bot is
+/// passed over for it, and so is a depot that holds only ore; the earth
+/// comes from the depot that holds some.
+#[test]
+fn a_pick_of_earth_takes_from_a_depot_that_holds_some() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let ore_only = depot_holding(&mut s, -2, 2, "ore", 7);
+    let earthy = depot_holding(&mut s, -1, 1, "earth", 3);
+    assert!(ore_only < earthy);
+    assert_eq!(
+        pick_begun(&mut s, bot, "earth"),
+        Some(PickSource::Depot(earthy))
+    );
+    assert_eq!(load_after_pick(&mut s, bot, "earth"), int(3));
+    assert_eq!(s.world.machines[&earthy].store["earth"], Num::ZERO);
+    assert_eq!(s.world.machines[&ore_only].store["ore"], int(7));
+    assert_eq!(s.world.machines[&bot].load["ore"], Num::ZERO);
 }
 
 /// Q42: a printer's price is `cost + n × cost_step`, `n` the team's

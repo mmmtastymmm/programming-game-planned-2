@@ -424,8 +424,11 @@ impl<'a> GameHost<'a> {
         if kind == WASTE {
             return self.pick_waste();
         }
-        // Adjacent deposits that hold the kind — earth has none (Q65) —
-        // ties by lower x then y; then depots by id.
+        // Adjacent deposits that hold some of the kind (Q72) — earth is in
+        // none (Q65) — ties by lower x then y; with none, the adjacent
+        // depots that hold some, by id. A source that holds none is passed
+        // over, so an empty one never stands in front of a stocked one.
+        let some = |held: Option<&Num>| held.is_some_and(|n| *n > Num::ZERO);
         let mut deposits: Vec<TilePos> = here
             .neighbours()
             .into_iter()
@@ -433,7 +436,7 @@ impl<'a> GameHost<'a> {
                 self.world.tile(*p).is_some_and(|t| {
                     t.deposit
                         .as_ref()
-                        .is_some_and(|d| d.amount.contains_key(&kind))
+                        .is_some_and(|d| some(d.amount.get(&kind)))
                 })
             })
             .collect();
@@ -443,6 +446,7 @@ impl<'a> GameHost<'a> {
             .machines
             .values()
             .filter(|m| m.model == Model::Depot && here.is_adjacent(m.pos))
+            .filter(|m| some(m.store.get(&kind)))
             .map(|m| m.id)
             .collect();
         depots.sort();
@@ -451,6 +455,7 @@ impl<'a> GameHost<'a> {
             (None, Some(id)) => PickSource::Depot(*id),
             (None, None) => return Err(value_error()),
         };
+        // The source holds some, so none to take is no room for the kind.
         if self.pick_amount(&kind, &from) <= Num::ZERO {
             return Err(value_error());
         }
