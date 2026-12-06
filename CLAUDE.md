@@ -221,6 +221,21 @@ is lost instead — strictly worse than a file saying "misread this, here is why
   that fixed the other three. Prefer an invariant to a running number wherever
   one is available ("every open task is `⚠HASH` except `T31`" beats "six of the
   seven").
+- **A list the code knows is written by the code, once, and everything
+  else points at it.** The models, the kinds of machine and their
+  attributes, the kinds of plan, the resources and the crates are each
+  generated into the doc that owns them, between `<!-- generated:NAME … -->`
+  and `<!-- /generated:NAME -->`, by `crates/sim/tests/spec_tables.rs`;
+  nothing between the marks is edited by hand, and the test fails until
+  `UPDATE_SPEC=1 cargo test -p sim --test spec_tables` has been run. A
+  table of prose that needs a row for each item — what each model does,
+  each attribute, each builtin, each numbered doc — sits between
+  `<!-- rows:NAME -->` marks and is checked for exactly those rows. **Do
+  not write such a list out anywhere else**, in a `Decided` entry least of
+  all: link to the generated one. Every hand-kept copy of the model list
+  went stale within three rulings (I23), which is what this replaces. A
+  generated list holds what the code decides and no number data tunes, so
+  tuning never fails a doc.
 - **A status block is current state, rewritten in place.** `QUESTIONS.md` and
   `PROBLEMS.md` each carry one dated status block and no more. Do not stack them
   and do not archive them: `git log -p` already records every status either file

@@ -58,8 +58,9 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
 - **Ore is gathered by bots from deposits that regrow, carried to buildings
   that hold it, and spent from where it is held (Q22; Q65 added earth and
   Q69 waste).**
-  Resources are a table keyed by kind, holding `ore`, as Q65 added,
-  `earth` (`03`), and, as Q69 added, `waste` (`10`), and every capacity,
+  Resources are a table keyed by kind — the kinds are listed in
+  [machine.md](machine.md#resources); Q65 added earth and Q69 waste —
+  and every capacity,
   cost, load and deposit amount is a map from kind to `num`, so a second
   resource is a data row. Deposits are terrain with an amount, a cap and a
   regrowth rate per tick, remembered by Q21 as last seen. A bot has a
@@ -73,10 +74,8 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   fill it, construction runs for the build time, and the building appears
   with an empty store. Nothing starts stocked and nothing spends from a
   store it does not own; ore goes into sites and depots only, and waste
-  into any building with room for it (Q69). The building list holds
-  printer, depot and, as Q62 added, solar, charger and pylon, as Q67
-  added, pump, tank, spout and aqueduct (`09`), and, as Q69 added,
-  landfill, composter, incinerator and purifier (`10`);
+  into any building with room for it (Q69). The building models are the list in
+  [machine.md](machine.md#models), which Q62, Q67 and Q69 each added to;
   the numbers are tuning in data; `03` defines deposits and places them.
 - **Printing costs time and power, never ore; building costs resources
   (Q23, as Q62 amended).** A printer prints one bot per print time and
@@ -117,10 +116,8 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   for spare power went with Q59
   (Q62). Nothing converts a printer. A team is out at the end
   of any tick it has no printer, whatever sites, bots or ore it holds
-  (`04`). A team's deployments are `"bot"`, `"printer"`, `"depot"`, as
-  Q62 added, `"solar"` and `"charger"`, as Q67 added, `"pump"`,
-  `"tank"` and `"spout"`, and, as Q69 added, `"incinerator"` and
-  `"purifier"`, and nothing else. Q31 and Q40 are withdrawn and
+  (`04`). A team's deployments are those the list of models gives
+  ([machine.md](machine.md#models)), and nothing else. Q31 and Q40 are withdrawn and
   have no entry here.
 - **Printers defend themselves (Q30, as Q42 amended, which withdrew
   conversion).** Every printer deals `defence_damage` each tick to every

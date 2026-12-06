@@ -7,12 +7,13 @@ holds for a building (Q21), and what `me()` returns for the machine itself.
 Every attribute is readable by a program as a field of the record; none is
 writable except through an action.
 
+<!-- rows:attributes -->
 | Attribute | Type | Holds |
 |---|---|---|
 | `id` | `num`, integral | the entity id, unique for the match, never reused |
 | `name` | `str` | the machine's name |
 | `kind` | `str` | `"bot"` or `"building"` |
-| `model` | `str` | `"bot"`, `"printer"`, `"depot"`, `"solar"`, `"charger"`, `"pylon"`, `"pump"`, `"tank"`, `"spout"`, `"aqueduct"`, `"landfill"`, `"composter"`, `"incinerator"`, `"purifier"` or `"site"` |
+| `model` | `str` | the name of its model, one of [the models](machine.md#models) |
 | `team` | `num`, integral | the team's number |
 | `deployment` | `str` or `None` | the model name whose bundle the machine runs — `"bot"` for every bot (Q42); `None` for a site, a pylon, an aqueduct, a landfill or a composter |
 | `pos` | `(num, num)` | the tile it occupies, as `(x, y)`, integral |
@@ -39,3 +40,4 @@ writable except through an action.
 | `fouled` | `bool` | whether the last network step met the building's need with dirty water (`10`); absent on a bot |
 | `dirt` | `num` | the dirt in the water its tank holds, in units of waste (`10`); zero where it has no tank |
 | `burning` | `bool` | whether the building burned waste in the last power step (`10`, `11`, Q70); `False` on a model that burns none; absent on a bot |
+<!-- /rows:attributes -->

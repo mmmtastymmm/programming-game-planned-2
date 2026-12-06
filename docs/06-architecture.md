@@ -29,8 +29,9 @@ Rulings this doc owns, moved here from the overview when it was written.
   program can read about a tile and never what a machine does: the player
   authors programs and marks the map, and never commands a machine. Every
   command carries its sender and its tick; one that cannot apply is
-  dropped. A plan is of six kinds — paint, overlay, building and, as Q62,
-  Q65 and Q67 rule, wire, ground and pipe. What a mark is and does is [02-machines](02-machines.md)'s
+  dropped. A plan is of one of the kinds `02` lists
+  ([senses](02-machines/senses.md#kinds-of-plan)), which Q62, Q65 and
+  Q67 each added to. What a mark is and does is [02-machines](02-machines.md)'s
   and [03-world](03-world.md)'s.
 - **A fixed delay, and a stall for a late peer (Q12).** A command entered
   at tick `t` is agreed for `t + delay`, a tuning constant in ticks fixed
@@ -75,27 +76,43 @@ Rulings this doc owns, moved here from the overview when it was written.
 
 ## Crates
 
+What each crate is built from is written here by the code, from the
+manifests; an arrow runs from a crate to one that uses it. `data/`, which
+is no crate, holds every tuning value, and `lang` and `sim` read it.
+
+<!-- generated:crates from the manifests: UPDATE_SPEC=1 cargo test -p sim --test spec_tables -->
 ```mermaid
 flowchart LR
-  lang["lang — the interpreter (01)"] --> sim["sim — the world (02, 03)"]
-  sim --> render["render — Bevy: driver, snapshot, input"]
+  lang
+  sim --> net
   lang --> render
-  lang --> replay
-  sim --> replay["replay — headless driver, fixtures, CI"]
-  net["net — peers and the command log"] --> render
-  net --> replay
+  net --> render
   replay --> render
-  data[("data/ — every tuning value")] --> lang
-  data --> sim
+  sim --> render
+  lang --> replay
+  net --> replay
+  sim --> replay
+  lang --> sim
 ```
 
-| Crate | Depends on | Owns | Floats |
-|---|---|---|---|
-| `lang` | nothing | the interpreter [01-language](01-language.md) specifies: the loader, the evaluator, the interrupt machinery, `num` | none |
-| `sim` | `lang` | the world: tiles, machines, the tick loop, the state hash, the snapshot; the game builtins `02` names, which it registers with `lang` | none |
-| `net` | `sim`'s command types only | the command log as a data structure and its exchange between peers: stamping, the per-tick sets, the stall | none in anything it sends |
-| `render` | `sim`, `net`, `replay`, `lang`, Bevy | the driver, the ECS built from snapshots, interpolation, input, the editor, the mark tools, the log view, the debugger driving forks and replays played on one (Q55) — what each shows is [07-interface](07-interface.md)'s | yes, and only here |
-| `replay` | `sim`, `net`, `lang` | the headless driver: runs a `(map, command log)` to a hash stream; the replay's file format, the saver's team in it (Q55), which `render` writes when a match ends (Q36); building a fork from a replay; the golden fixtures; the determinism suite; the cross-architecture check | none |
+| Crate | Uses, of the workspace's crates | Uses in its tests and build alone |
+|---|---|---|
+| `lang` | none | none |
+| `net` | `sim` | none |
+| `render` | `lang`, `net`, `replay`, `sim` | none |
+| `replay` | `lang`, `net`, `sim` | none |
+| `sim` | `lang` | none |
+<!-- /generated:crates -->
+
+<!-- rows:crates -->
+| Crate | Owns | Floats |
+|---|---|---|
+| `lang` | the interpreter [01-language](01-language.md) specifies: the loader, the evaluator, the interrupt machinery, `num` | none |
+| `sim` | the world: tiles, machines, the tick loop, the state hash, the snapshot; the game builtins `02` names, which it registers with `lang` | none |
+| `net` | the command log as a data structure and its exchange between peers: stamping, the per-tick sets, the stall | none in anything it sends |
+| `render` | the driver, the ECS built from snapshots, interpolation, input, the editor, the mark tools, the log view, the debugger driving forks and replays played on one (Q55) — what each shows is [07-interface](07-interface.md)'s | yes, and only here |
+| `replay` | the headless driver: runs a `(map, command log)` to a hash stream; the replay's file format, the saver's team in it (Q55), which `render` writes when a match ends (Q36); building a fork from a replay; the golden fixtures; the determinism suite; the cross-architecture check | none |
+<!-- /rows:crates -->
 
 **The arrow that does not exist** is any edge into `sim` or `lang` from
 `render`. The compiler enforces it: `sim` has no `render` dependency, and a
@@ -279,9 +296,8 @@ A **command** is:
   and the tick, and nothing of it enters the log. The host relays only
   what a joiner says as itself.
 - **Validation at submission** refuses what can never apply — a tile off
-  the map, a step not in the list, a `Deploy` naming a deployment other
-  than `bot`, `printer`, `depot`, `solar`, `charger`, `pump`, `tank`,
-  `spout`, `incinerator` or `purifier` (Q42, Q62, Q67, Q69), a bundle
+  the map, a step not in the list, a `Deploy` naming a deployment that is
+  none of a team's ([02-machines](02-machines/machine.md#models); Q42), a bundle
   that fails
   to load (`01`) — so the log holds only commands every peer would accept.
   A command that cannot apply *on its tick* — a `Mark` on a tile the sender
@@ -547,6 +563,7 @@ on a run that did not run (CLAUDE.md):
 | golden replays | `(map, command log) → hash stream` against a checked-in stream; a changed hash must be explained in the PR | `replay`, T7 |
 | language fixtures | program → transcript hash, cross-process | `lang`, T14 |
 | the source scan | no floats, no hash-order iteration, no wall clock, in `lang`, `sim`, `net` | `sim/tests/no_floats.rs`, widened to the workspace |
+| the generated lists | every list a doc carries that the code knows — the models, the kinds of machine and their attributes, the kinds of plan, the resources, the crates — is what the code writes, and every table kept by hand has a row for each item of its list | `sim/tests/spec_tables.rs` |
 | cross-architecture | `scripts/determinism-battery.sh` on an x86-64 and an arm64 runner, each against the checked-in fixtures, and the two final-hash files diffed | `.github/workflows/ci.yml`, the `determinism` and `cross-architecture` jobs |
 | forks and watches | a golden replay run with a watch on every line gives the stream it gives without; a fork stopped and resumed at every boundary of every machine, one restored from each of its saved states, and a replay's playback each reproduce it | `crates/replay/tests/forks.rs`, over `sim`'s forks; the rules one at a time in `crates/sim/tests/forks.rs` |
 | the check on the checks | each gate seeded with a defect it must catch | `scripts/check-checks.mjs`; `--rust` seeds the gates above (`scripts/lib/rust-gates.mjs`), run from the Rust half of `scripts/ci.sh` |
