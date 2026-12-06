@@ -530,8 +530,13 @@ impl Driver {
 
     /// Every local peer's set for every tick through `tick` is in hand by
     /// construction, and sent to the peers once — after which nothing may
-    /// be added to it. An empty set is sent explicitly (Q12).
+    /// be added to it. An empty set is sent explicitly (Q12). A tick
+    /// already sent is not sent again, and `sent_through` never moves back:
+    /// a paused driver sends ahead of the tick it waits on (P15).
     fn flush_local_sets(&mut self, tick: u64) {
+        if self.sent_through.is_some_and(|sent| sent >= tick) {
+            return;
+        }
         let from = self.sent_through.map_or(0, |t| t.saturating_add(1));
         for t in from..=tick {
             for peer in self.local_peers.clone() {
@@ -725,12 +730,19 @@ impl Driver {
             else {
                 return;
             };
+            // This driver's own sets go out through the command's tick
+            // before any tick is waited on (P15): the set that carries the
+            // command is how a peer learns there is a tick to run to, and
+            // a peer that learns it sends its own, empty ones the same
+            // way, which are what this driver then waits for.
+            self.flush_local_sets(target);
             let all_ready = (self.tick.saturating_add(1)..=target).all(|t| self.ready(t));
             if !all_ready {
                 self.stall(dt);
                 return;
             }
-            while self.tick < target && self.ended.is_none() {
+            // A tick that ends the match or finds a desync is the last.
+            while self.tick < target && self.ended.is_none() && self.desync.is_none() {
                 self.run_tick();
             }
             self.stalled = 0.0;
@@ -751,7 +763,8 @@ impl Driver {
             self.run_tick();
             self.accumulated -= period;
             ran += 1;
-            if self.ended.is_some() {
+            // A tick that ends the match or finds a desync is the last.
+            if self.ended.is_some() || self.desync.is_some() {
                 break;
             }
         }
@@ -1229,6 +1242,117 @@ mod tests {
         assert!(a.desync.is_none() && b.desync.is_none());
     }
 
+    /// Two peers paused on one tick by a `SetSpeed(0)` of A's.
+    fn paused_peers() -> (Driver, Driver) {
+        let (mut a, mut b) = peers();
+        for _ in 0..30 {
+            a.advance(0.1);
+            b.advance(0.1);
+        }
+        a.submit(CommandKind::SetSpeed(0)).unwrap();
+        for _ in 0..40 {
+            a.advance(0.1);
+            b.advance(0.1);
+        }
+        assert_eq!((a.speed, b.speed), (0, 0), "the peers did not pause");
+        assert_eq!(a.tick, b.tick, "the peers paused on different ticks");
+        (a, b)
+    }
+
+    /// Both peers hold one log, each command in it once, and one world.
+    fn assert_one_match(a: &Driver, b: &Driver) {
+        assert!(a.desync.is_none() && b.desync.is_none());
+        assert!(a.stall.is_none() && b.stall.is_none());
+        assert_eq!(
+            a.log.commands().collect::<Vec<_>>(),
+            b.log.commands().collect::<Vec<_>>(),
+            "the peers' logs differ"
+        );
+        assert_eq!(a.tick, b.tick);
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    /// Paused, the peer at `submitter` submits: both run exactly to the
+    /// agreed tick (Q32), and its `SetSpeed` above zero resumes both (P15).
+    fn a_paused_pair_reaches_the_command_of(submitter: usize) {
+        let (a, b) = paused_peers();
+        let mut pair = [a, b];
+        let at = pair[0].tick;
+        let compared = pair[0].hashes_compared;
+        let delay = pair[0].delay;
+        let agreed = pair[submitter].submit(CommandKind::SetSpeed(0)).unwrap();
+        assert_eq!(agreed, at + delay, "tick + delay");
+        for _ in 0..10 {
+            for d in &mut pair {
+                d.advance(0.1);
+            }
+        }
+        for d in &pair {
+            assert_eq!(
+                d.tick, agreed,
+                "team {} did not run exactly to the command's tick",
+                d.player.0
+            );
+            assert_eq!(d.speed, 0);
+            assert!(
+                d.hashes_compared >= compared + delay,
+                "team {} compared no hash for the ticks it ran",
+                d.player.0
+            );
+        }
+        assert_one_match(&pair[0], &pair[1]);
+        // The command that ends a pause arrives the same way.
+        let agreed = pair[submitter].submit(CommandKind::SetSpeed(10)).unwrap();
+        for _ in 0..20 {
+            for d in &mut pair {
+                d.advance(0.1);
+            }
+        }
+        for d in &pair {
+            assert_eq!(d.speed, 10, "team {} did not resume", d.player.0);
+            assert!(d.tick > agreed + 5, "team {}: {}", d.player.0, d.tick);
+            assert!(d.desync.is_none() && d.stall.is_none());
+        }
+    }
+
+    #[test]
+    fn two_paused_peers_reach_the_command_the_first_submits() {
+        a_paused_pair_reaches_the_command_of(0);
+    }
+
+    #[test]
+    fn two_paused_peers_reach_the_command_the_second_submits() {
+        a_paused_pair_reaches_the_command_of(1);
+    }
+
+    #[test]
+    fn two_paused_peers_that_both_submit_reach_both_commands() {
+        let (mut a, mut b) = paused_peers();
+        let from_a = a.submit(CommandKind::SetSpeed(0)).unwrap();
+        let from_b = b.submit(CommandKind::SetSpeed(0)).unwrap();
+        let last = from_a.max(from_b);
+        for _ in 0..10 {
+            a.advance(0.1);
+            b.advance(0.1);
+        }
+        assert_eq!((a.tick, b.tick), (last, last));
+        for (tick, sender) in [(from_a, TeamId(0)), (from_b, TeamId(1))] {
+            for d in [&a, &b] {
+                let held = d
+                    .log
+                    .commands()
+                    .filter(|c| c.tick == tick && c.sender == sender)
+                    .count();
+                assert_eq!(
+                    held, 1,
+                    "team {}'s command on team {}",
+                    sender.0, d.player.0
+                );
+            }
+        }
+        assert_one_match(&a, &b);
+    }
+
     /// A driver against a hand-driven end: the test plays team 1.
     fn against_the_test() -> (Driver, net::exchange::Loopback) {
         let (la, lb) = net::exchange::Loopback::pair(TeamId(0), TeamId(1));
@@ -1288,6 +1412,143 @@ mod tests {
             a.tick
         );
         assert!(a.events.iter().any(|e| e.contains("desync")));
+    }
+
+    #[test]
+    fn a_wrong_hash_in_hand_stops_a_frame_of_several_ticks_on_that_tick() {
+        // Team 1's set for every tick a frame of a second could run, and
+        // with `wrong` its hash for tick 3, in hand before A runs a tick.
+        let frame = |wrong: Option<u64>| {
+            let (mut a, mut end) = against_the_test();
+            for tick in 0..=20 {
+                end.send(&Message::Set {
+                    sender: TeamId(1),
+                    tick,
+                    commands: vec![],
+                });
+            }
+            if let Some(hash) = wrong {
+                end.send(&Message::Hash {
+                    sender: TeamId(1),
+                    tick: 3,
+                    hash,
+                });
+            }
+            a.advance(1.0);
+            let hashes = answer(&mut end);
+            (a, end, hashes)
+        };
+        let (agreeing, _end, hashes) = frame(None);
+        assert_eq!(agreeing.tick, 10, "a second at speed 10 is ten ticks");
+        let own = hashes
+            .iter()
+            .find(|(tick, _)| *tick == 3)
+            .expect("A's hash for tick 3")
+            .1;
+        let (mut a, _end, hashes) = frame(Some(own ^ 1));
+        let desync = a.desync.clone().expect("a desync report");
+        assert_eq!((desync.tick, desync.own), (3, Some(own)));
+        assert_eq!(a.tick, 3, "the frame ran on after the desync");
+        assert_eq!(hashes.last(), Some(&(3, own)), "a hash past the desync");
+        a.advance(1.0);
+        assert_eq!(a.tick, 3);
+    }
+
+    /// A paused on its own `SetSpeed(0)`, every set it sent answered.
+    fn paused_against_the_test() -> (Driver, net::exchange::Loopback) {
+        let (mut a, mut end) = against_the_test();
+        a.submit(CommandKind::SetSpeed(0)).unwrap();
+        for _ in 0..20 {
+            a.advance(0.1);
+            answer(&mut end);
+        }
+        assert_eq!(a.speed, 0, "A did not pause");
+        (a, end)
+    }
+
+    #[test]
+    fn a_wrong_hash_in_hand_stops_a_paused_run_to_a_command_on_that_tick() {
+        // Paused, A submits and is answered, so one frame would run every
+        // tick up to the command's; with `wrong`, team 1's hash for the
+        // first of them is in hand before it does.
+        let frame = |wrong: Option<u64>| {
+            let (mut a, mut end) = paused_against_the_test();
+            let first = a.tick + 1;
+            let agreed = a.submit(CommandKind::SetSpeed(0)).unwrap();
+            assert!(agreed > first, "one tick is no run of several");
+            a.advance(0.1);
+            answer(&mut end);
+            assert_eq!(a.tick + 1, first, "A ran without team 1's sets");
+            if let Some(hash) = wrong {
+                end.send(&Message::Hash {
+                    sender: TeamId(1),
+                    tick: first,
+                    hash,
+                });
+            }
+            a.advance(0.1);
+            let hashes = answer(&mut end);
+            (a, end, first, agreed, hashes)
+        };
+        let (agreeing, _end, first, agreed, hashes) = frame(None);
+        assert_eq!(agreeing.tick, agreed, "A did not reach its command");
+        let own = hashes
+            .iter()
+            .find(|(tick, _)| *tick == first)
+            .expect("A's hash for the first tick")
+            .1;
+        let (mut a, _end, first, _, hashes) = frame(Some(own ^ 1));
+        let desync = a.desync.clone().expect("a desync report");
+        assert_eq!((desync.tick, desync.own), (first, Some(own)));
+        assert_eq!(a.tick, first, "the paused run went on after the desync");
+        assert_eq!(hashes.last(), Some(&(first, own)), "a hash past the desync");
+        a.advance(0.1);
+        assert_eq!(a.tick, first);
+    }
+
+    #[test]
+    fn a_set_sent_ahead_is_not_sent_again_when_a_peers_earlier_command_arrives() {
+        let (mut a, mut end) = paused_against_the_test();
+        let agreed = a.submit(CommandKind::SetSpeed(0)).unwrap();
+        a.advance(0.1);
+        // A's sets are out through its command's tick. Team 1's own
+        // command is for the first of those ticks, earlier than A's.
+        let mut sent: Vec<u64> = Vec::new();
+        for e in end.poll() {
+            if let Event::Message(Message::Set { tick, .. }) = e {
+                sent.push(tick);
+            }
+        }
+        let first = *sent.first().expect("A sent no set");
+        assert_eq!(sent.last(), Some(&agreed), "A's sets stop short: {sent:?}");
+        assert!(first < agreed, "{sent:?}");
+        for tick in sent {
+            let commands = if tick == first {
+                vec![Command::new(tick, TeamId(1), 0, CommandKind::SetSpeed(0))]
+            } else {
+                vec![]
+            };
+            end.send(&Message::Set {
+                sender: TeamId(1),
+                tick,
+                commands,
+            });
+        }
+        a.advance(0.1);
+        assert_eq!(a.tick, first, "A did not stop on team 1's command");
+        a.advance(0.1);
+        assert_eq!(a.tick, agreed, "A did not go on to its own");
+        let again: Vec<u64> = end
+            .poll()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Message(Message::Set { tick, .. }) => Some(tick),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(again, Vec::<u64>::new(), "A sent a set a second time");
+        assert_eq!(a.next_open_tick(), agreed + a.delay);
+        assert!(a.desync.is_none());
     }
 
     #[test]
