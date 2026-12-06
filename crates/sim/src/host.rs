@@ -616,17 +616,6 @@ impl<'a> GameHost<'a> {
             return Err(value_error());
         }
         let team = self.team();
-        let Some(tile) = self.world.tile(at) else {
-            return Err(value_error());
-        };
-        if tile.terrain != crate::map::Terrain::Ground || tile.deposit.is_some() {
-            return Err(value_error());
-        }
-        // Nothing is built on a tile that holds waste (`docs/10`, Waste
-        // on the ground), until it is cleared.
-        if tile.waste > Num::ZERO {
-            return Err(value_error());
-        }
         let standing = self
             .world
             .machines
@@ -643,8 +632,9 @@ impl<'a> GameHost<'a> {
             ),
             Some(_) => return Err(value_error()),
         };
-        if remove.is_none() && self.world.occupied(at) {
-            // A bot stands there or is moving onto it: not free.
+        // Buildable (`docs/03`) and free, but for the building the plan
+        // takes down: the test the action's completion makes again.
+        if !self.world.takes_site(at, remove) {
             return Err(value_error());
         }
         self.begin("build", ticks, Effect::Build { model, at, remove }, true)
@@ -674,7 +664,7 @@ impl<'a> GameHost<'a> {
             if d > reach.saturating_mul(reach) || d == 0 {
                 continue;
             }
-            if !self.world.buildable(p) || self.world.occupied(p) {
+            if !self.world.takes_site(p, None) {
                 continue;
             }
             let better = match best {

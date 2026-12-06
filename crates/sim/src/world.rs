@@ -1153,21 +1153,40 @@ impl World {
     /// Buildable (`docs/03`): ground, no deposit, no spring and no sink,
     /// not wet, holding no waste (`docs/10`), no building.
     pub fn buildable(&self, p: TilePos) -> bool {
-        match self.tile(p) {
-            Some(t) => {
-                t.terrain == Terrain::Ground
-                    && t.deposit.is_none()
-                    && t.spring.is_none()
-                    && t.sink.is_none()
-                    && t.water < self.data.world.water.wet
-                    && t.waste <= Num::ZERO
-                    && !self
-                        .machines
-                        .values()
-                        .any(|m| m.pos == p && m.is_building())
-            }
-            None => false,
-        }
+        self.bare_buildable(p)
+            && !self
+                .machines
+                .values()
+                .any(|m| m.pos == p && m.is_building())
+    }
+
+    /// What buildable asks of the tile itself, whatever stands on it.
+    fn bare_buildable(&self, p: TilePos) -> bool {
+        self.tile(p).is_some_and(|t| {
+            t.terrain == Terrain::Ground
+                && t.deposit.is_none()
+                && t.spring.is_none()
+                && t.sink.is_none()
+                && t.water < self.data.world.water.wet
+                && t.waste <= Num::ZERO
+        })
+    }
+
+    /// Whether a site may be placed on `p` (`docs/02`, `build`): the tile
+    /// buildable and unoccupied, but for `replacing`, the building its
+    /// plan has the bot take down first (Q28) — which must leave the tile
+    /// buildable as it goes, so spill no waste on it (`docs/10`, Hauling
+    /// it). The one test `build`, `build_nearest` and the action's
+    /// completion all make (T60), so that no two of them differ.
+    pub fn takes_site(&self, p: TilePos, replacing: Option<EntityId>) -> bool {
+        self.bare_buildable(p)
+            && self.machines.values().all(|m| {
+                if Some(m.id) == replacing {
+                    m.spilling().is_none()
+                } else {
+                    !m.occupies(p)
+                }
+            })
     }
 
     /// Every team's machines from one pass over them all (T41): what the
