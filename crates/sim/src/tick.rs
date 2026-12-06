@@ -1380,7 +1380,7 @@ impl Sim {
                     h.write_u8(1);
                     h.write_str(a.name);
                     h.write_u64(a.remaining);
-                    h.write_str(&format!("{:?}", a.effect));
+                    write_effect(&mut h, &a.effect);
                 }
             }
             h.write_u64(m.construction.unwrap_or(0));
@@ -1458,6 +1458,126 @@ fn write_amounts(h: &mut Fnv1a, m: Option<&BTreeMap<String, Num>>) {
                 h.write_bytes(&v.raw().to_le_bytes());
             }
         }
+    }
+}
+
+/// What an action in progress will do, in the hash's one encoding
+/// (`docs/06`, The state hash; P19): a tag for the kind of effect, then
+/// its fields in the order they are declared — a position its x and y, an
+/// entity its id, a kind or a value its bytes length-prefixed, a model its
+/// name as a machine's record writes it, and a field that may be absent a
+/// byte saying which and then the field.
+///
+/// The tags are part of the hash's format and are written out here, never
+/// taken from the order of the enum: a kind keeps its number when the enum
+/// is reordered or a kind renamed, a retired kind's number is not used
+/// again, and a new kind takes the next one. No match here has a wildcard
+/// arm, so a kind that is added does not compile until it is encoded.
+fn write_effect(h: &mut Fnv1a, e: &Effect) {
+    match e {
+        Effect::Move { to } => {
+            h.write_u8(0);
+            write_pos(h, *to);
+        }
+        Effect::Pick { kind, from } => {
+            h.write_u8(1);
+            h.write_str(kind);
+            match from {
+                PickSource::Deposit(p) => {
+                    h.write_u8(0);
+                    write_pos(h, *p);
+                }
+                PickSource::Depot(id) => {
+                    h.write_u8(1);
+                    h.write_u32(id.0);
+                }
+                PickSource::Store(id) => {
+                    h.write_u8(2);
+                    h.write_u32(id.0);
+                }
+                PickSource::Tile(p) => {
+                    h.write_u8(3);
+                    write_pos(h, *p);
+                }
+            }
+        }
+        Effect::Drop { kind, into } => {
+            h.write_u8(2);
+            h.write_str(kind);
+            h.write_u32(into.0);
+        }
+        Effect::Build { model, at, remove } => {
+            h.write_u8(3);
+            h.write_str(model.name());
+            write_pos(h, *at);
+            match remove {
+                None => h.write_u8(0),
+                Some(id) => {
+                    h.write_u8(1);
+                    h.write_u32(id.0);
+                }
+            }
+        }
+        Effect::Paint { at, slot, value } => {
+            h.write_u8(4);
+            write_pos(h, *at);
+            h.write_u8(match slot {
+                Slot::Paint => 0,
+                Slot::Overlay => 1,
+            });
+            write_opt_str(h, value.as_deref());
+        }
+        Effect::Deconstruct { target } => {
+            h.write_u8(5);
+            h.write_u32(target.0);
+        }
+        Effect::Attack { target } => {
+            h.write_u8(6);
+            h.write_u32(target.0);
+        }
+        Effect::Recharge { from } => {
+            h.write_u8(7);
+            h.write_u32(from.0);
+        }
+        Effect::Wire { at } => {
+            h.write_u8(8);
+            write_pos(h, *at);
+        }
+        Effect::Unwire { at } => {
+            h.write_u8(9);
+            write_pos(h, *at);
+        }
+        Effect::Pipe { at } => {
+            h.write_u8(10);
+            write_pos(h, *at);
+        }
+        Effect::Unpipe { at } => {
+            h.write_u8(11);
+            write_pos(h, *at);
+        }
+        Effect::Dig { at } => {
+            h.write_u8(12);
+            write_pos(h, *at);
+        }
+        Effect::Fill { at } => {
+            h.write_u8(13);
+            write_pos(h, *at);
+        }
+        Effect::Mine { at } => {
+            h.write_u8(14);
+            write_pos(h, *at);
+        }
+        Effect::Bonk { to, target } => {
+            h.write_u8(15);
+            write_pos(h, *to);
+            h.write_u32(target.0);
+        }
+        Effect::Dump { kind, at } => {
+            h.write_u8(16);
+            h.write_str(kind);
+            write_pos(h, *at);
+        }
+        Effect::Wait => h.write_u8(17),
     }
 }
 
