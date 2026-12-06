@@ -103,3 +103,33 @@ The two meet only through `Deploy`.
 - Highlighting, line numbers, the cursor's line and column, completion
   and the editor's keys are the build's choices and not rules; they
   change nothing a peer sees.
+
+## The starter tree's files
+
+What `data/starter`, the default programs directory, holds (Q53): a
+program for each model that runs one, the three interrupt files, and
+the library. This list is written by the code, from the folder:
+
+<!-- generated:starter-files from data/starter: UPDATE_SPEC=1 cargo test -p sim --test spec_tables -->
+| File of the starter tree |
+|---|
+| `robots/bot.py` |
+| `robots/charger.py` |
+| `robots/depot.py` |
+| `robots/incinerator.py` |
+| `robots/printer.py` |
+| `robots/pump.py` |
+| `robots/purifier.py` |
+| `robots/solar.py` |
+| `robots/spout.py` |
+| `robots/tank.py` |
+| `interrupts/on_dying.py` |
+| `interrupts/on_fault.py` |
+| `interrupts/on_low_power.py` |
+| `lib/act.py` |
+| `lib/geo.py` |
+| `lib/jobs.py` |
+| `lib/nav.py` |
+| `lib/sense.py` |
+| `lib/share.py` |
+<!-- /generated:starter-files -->

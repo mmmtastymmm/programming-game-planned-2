@@ -85,6 +85,7 @@ number if wanted.
 *execution*. This table fixes what it does to the machine's **body**, which
 is what the prologues and epilogues do beyond the language's rules.
 
+<!-- rows:interrupts -->
 | Kind | Raised by | Prologue does to the body | The hook may | Epilogue does to the body |
 |---|---|---|---|---|
 | `death` | health at or below the threshold, from faults, attacks or a printer's defence; `dying`'s epilogue | nothing | — | removes the machine, at the end of the tick's damage step even when the epilogue ran in its own slice (`06`, step 4); its load or store, and a printer's print, is lost; its tile is then free; a site it was building stays; the team's cap updates if it was a printer |
@@ -92,6 +93,7 @@ is what the prologues and epilogues do beyond the language's rules.
 | `fault` | the program | cancels the action in progress; charges `fault_damage` | anything | nothing beyond the restart |
 | `low_power` | a bot's charge falling to the level, or the bot waking from being out of power (Q62, Q63; `08`, Low power) | nothing: it is delivered only once the action in progress has completed | anything | nothing: main flow goes on where it was |
 | `redeploy` | the command log | cancels the action in progress | — | nothing beyond the swap |
+<!-- /rows:interrupts -->
 
 ## What this doc leaves open
 

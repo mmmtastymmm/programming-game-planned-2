@@ -74,6 +74,7 @@ The evaluator charges these as it walks the program.
 `n` is the length of the iterable unless a row says otherwise. A builtin that
 takes a `key=` function pays a call per element for it.
 
+<!-- rows:lang-builtins -->
 | Builtin | Cost |
 |---|---|
 | `len` | `builtin.len` |
@@ -90,6 +91,7 @@ takes a `key=` function pays a call per element for it.
 | `list`, `dict`, `set` | `builtin.construct + n × factor.copy` |
 | `isinstance` | `builtin.isinstance` |
 | `round` | `builtin.round` |
+<!-- /rows:lang-builtins -->
 
 ## Methods
 

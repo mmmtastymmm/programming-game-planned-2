@@ -234,6 +234,7 @@ is not defined still has its handler — prologue then epilogue, back to back.
 
 Highest priority first. The set is closed; adding a kind is a new question.
 
+<!-- rows:interrupts -->
 | Kind | Raised by | Hook | Budget | Epilogue |
 |---|---|---|---|---|
 | `death` | the world, when things are bad enough (`docs/02`); `dying`'s epilogue; a fault inside `on_dying` or its budget running out | none | — | the machine leaves the world |
@@ -241,6 +242,7 @@ Highest priority first. The set is closed; adding a kind is a new question.
 | `fault` | the machine's own code: an exception nothing caught | `on_fault(e)` | yes | main flow starts over, all variables cleared |
 | `low_power` | the world, when a bot's battery falls to its level or the bot wakes from having none (`docs/08`, Q62, Q63) | `on_low_power()` | yes | main flow, set aside at delivery, continues from where it was, every variable intact |
 | `redeploy` | the command log: a program update agreed for a tick (Q12) | none | — | the machine takes its deployment's current bundle, all variables cleared, main flow starts over |
+<!-- /rows:interrupts -->
 
 What each prologue and epilogue does to the machine's *body* — whether a dying
 machine stops moving, whether a redeploying one drops what it carries — is

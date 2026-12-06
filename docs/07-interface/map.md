@@ -136,6 +136,7 @@ A **view** (Q70) is a way of looking at the map that shows one thing
 about every tile at once. The tools window lists them and `V` steps
 through them in this order, starting from `plain`:
 
+<!-- rows:views -->
 | View | Tints a tile by | From |
 |---|---|---|
 | `plain` | nothing | — |
@@ -144,6 +145,7 @@ through them in this order, starting from `plain`:
 | `dirt` | the dirt in its water against the water it holds | `10` |
 | `waste` | the waste lying on it | `10` |
 | `height` | its height | `03` |
+<!-- /rows:views -->
 
 A view lays a tint over each tile the team knows, on one ramp from the
 least to the most, and shows a key beside the map with the ramp and the

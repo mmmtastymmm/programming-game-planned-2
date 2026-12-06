@@ -39,14 +39,30 @@ carries it in its load, to its `capacity` for it, and a building holds
 it in its store, to the capacity its model's `store` gives. An amount of
 waste is a `num`.
 
-| Model | Store for waste | Makes | Does |
-|---|---|---|---|
-| `printer` | small | while it prints | — |
-| `landfill` | very large | nothing | keeps it; runs no program |
-| `composter` | modest | nothing | destroys a little of what it holds, every tick; runs no program |
-| `incinerator` | modest | nothing | burns what it holds, and generates only while it burns |
-| `purifier` | modest | from the dirt in the water it passes | passes water from the network behind it to the one in front, clean, while powered |
-| every other building | none | nothing | — |
+The models with some part in waste, from
+[data/machines.toml](../data/machines.toml); a model with no row has
+none. This table is written by the code:
+
+<!-- generated:waste-parts from data: UPDATE_SPEC=1 cargo test -p sim --test spec_tables -->
+| Model | Has a store for waste | Makes waste by the tick | Makes waste as it prints | Strains it from water | Composts | Burns | Makes smog |
+|---|---|---|---|---|---|---|---|
+| `printer` | yes | no | yes | no | no | no | no |
+| `landfill` | yes | no | no | no | no | no | no |
+| `composter` | yes | no | no | no | yes | no | no |
+| `incinerator` | yes | no | no | no | no | yes | yes |
+| `purifier` | yes | no | no | yes | no | no | no |
+<!-- /generated:waste-parts -->
+
+What each does:
+
+| Model | Does |
+|---|---|
+| `printer` | — |
+| `landfill` | keeps it; runs no program |
+| `composter` | destroys a little of what it holds, every tick; runs no program |
+| `incinerator` | burns what it holds, and generates only while it burns |
+| `purifier` | passes water from the network behind it to the one in front, clean, while powered |
+| every other building | — |
 
 Every number is a row of the model in
 [data/machines.toml](../data/machines.toml), zero where the table says
