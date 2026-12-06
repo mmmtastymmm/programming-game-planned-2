@@ -237,7 +237,10 @@ is lost instead — strictly worse than a file saying "misread this, here is why
   generated list holds what the code decides and no number data tunes, so
   tuning never fails a doc.
 - **A status block is current state, rewritten in place.** `QUESTIONS.md` and
-  `PROBLEMS.md` each carry one dated status block and no more. Do not stack them
+  `PROBLEMS.md` each carry one dated status block and no more. A status
+  block names no ruling and lists no doc: `QUESTIONS.md`'s once summarized
+  every ruling in a paragraph, and that paragraph was stale after the next
+  one (I23). Do not stack them
   and do not archive them: `git log -p` already records every status either file
   has carried, dated and attached to the commit that changed it — a stricter
   record than a hand-maintained one, and one that cannot be forgotten.
@@ -247,6 +250,33 @@ is lost instead — strictly worse than a file saying "misread this, here is why
   which is spec:
   changing it changes every replay hash, so it is stated once in `docs/01` and
   changed only under a new question number.
+
+### Where a change reaches
+
+A change of one of these kinds touches more than the place it is made.
+What the code can tell is checked: the test of the generated lists
+(`crates/sim/tests/spec_tables.rs`) fails until the lists are regenerated
+and each table of prose has its row. The rest is review, and this table
+is what to review against.
+
+| A new | Checked by the test | Also, by hand |
+|---|---|---|
+| machine model | the models list and the diagram of kinds; a row in [machine.md](docs/02-machines/machine.md)'s table of what each does | its row in [data/machines.toml](data/machines.toml); how it is drawn, in [docs/07](docs/07-interface/map.md); the starter tree, if it runs a program |
+| game builtin | a row in [senses.md](docs/02-machines/senses.md) or [actions.md](docs/02-machines/actions.md); its cost in [costs.toml](data/language/costs.toml) and in `[power.cost]` | its help in [data/language/docs.toml](data/language/docs.toml); the starter library's `act`, if it is an action |
+| machine attribute | a row in [attributes.md](docs/02-machines/attributes.md); the diagram of kinds | the snapshot and the state hash, in [docs/06](docs/06-architecture.md); the inspector, in `docs/07` |
+| kind of plan | the list in `senses.md` | validation and the snapshot, in `docs/06`; the mark tools, in `docs/07` |
+| resource | the list in `machine.md` | `pick` and `drop`, in `actions.md`; the tile's record, if it lies on the ground |
+| numbered doc | a row in [docs/00-overview.md](docs/00-overview.md); a link from this file | the doc's own `Decided` section |
+| crate dependency | the crates and their arrows in `docs/06` | nothing |
+| field of a tile | nothing | Tiles, in [docs/03](docs/03-world.md); `tile(x, y)`, in `senses.md`; the snapshot and the state hash, in `docs/06`; the inspector and any view, in `docs/07` |
+| way for a building to be stopped | nothing | a stopped building's senses, in `senses.md`; [printing-and-health.md](docs/02-machines/printing-and-health.md); The tick, in `docs/06`; `docs/08`, which defines stopping as a dark building does |
+| step of the tick, or cause of damage | nothing | The tick, in `docs/06` and in `docs/03`; `printing-and-health.md`, if it deals damage |
+
+**When a milestone closes, read the `Decided` sections against the rulings
+made since the last such pass**, and put what is stale in the inbox. A
+sentence a later ruling made false — "the world deals no damage" — is
+judgement, and no test will find it; I23 was found this way, nine
+bullets of it.
 
 ### Splitting a doc
 
