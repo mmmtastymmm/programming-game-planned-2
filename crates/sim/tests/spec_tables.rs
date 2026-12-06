@@ -93,11 +93,9 @@ fn first_cells(path: &str, name: &str) -> Vec<String> {
                 .step_by(2)
                 .map(|part| part.split('(').next().unwrap_or(part).to_string())
                 .collect();
-            if named.is_empty() {
-                vec![cell.trim().to_string()]
-            } else {
-                named
-            }
+            // A row that names nothing in backticks, "every other
+            // building", is prose and no item's row.
+            named
         })
         .collect()
 }
@@ -625,4 +623,292 @@ fn no_arrow_runs_into_the_sim_or_the_language_from_the_renderer() {
             );
         }
     }
+}
+
+// ------------------------------------------- what each model has of a system ---
+
+/// A table of the models that have some part in a system, from data: a
+/// row for each model `parts` finds a part of, a column for each part,
+/// `yes` or `no`. Which models have a battery is data's to say, and a
+/// doc that said it by hand stopped at the models there were when it
+/// was written.
+fn parts_table(
+    columns: &[&str],
+    parts: impl Fn(Model, &sim::data::ModelData) -> Vec<bool>,
+) -> String {
+    let data = Data::load().expect("the shipped tables load");
+    let mut header = vec!["Model"];
+    header.extend(columns);
+    let mut rows = Vec::new();
+    for model in Model::ALL {
+        let Some(md) = data.machines.models.get(model.name()) else {
+            continue;
+        };
+        let has = parts(model, md);
+        assert_eq!(has.len(), columns.len());
+        if has.iter().any(|h| *h) {
+            let mut row = vec![code(model.name())];
+            row.extend(
+                has.iter()
+                    .map(|h| if *h { "yes" } else { "no" }.to_string()),
+            );
+            rows.push(row);
+        }
+    }
+    table(&header, &rows)
+}
+
+#[test]
+fn the_models_with_a_part_in_power_water_and_waste_are_what_data_says() {
+    let zero = lang::Num::ZERO;
+    generated(
+        "docs/08-power.md",
+        "power-parts",
+        &parts_table(
+            &[
+                "Has a battery",
+                "Generates",
+                "Drains by the tick",
+                "Drains more as it prints",
+                "Bots recharge from it",
+            ],
+            |model, md| {
+                vec![
+                    md.battery > zero,
+                    md.generation > zero,
+                    md.drain > zero,
+                    md.print_drain > zero,
+                    model != Model::Bot && md.recharge_rate > zero,
+                ]
+            },
+        ),
+    );
+    generated(
+        "docs/09-water.md",
+        "water-parts",
+        &parts_table(
+            &[
+                "Has a tank",
+                "Needs water by the tick",
+                "Needs more as it prints",
+                "Has a well",
+                "Lifts water",
+                "Pours water",
+            ],
+            |_, md| {
+                vec![
+                    md.tank > 0,
+                    md.water_drain > 0,
+                    md.print_water > 0,
+                    md.well > 0,
+                    md.pump_rate > 0,
+                    md.pour_rate > 0,
+                ]
+            },
+        ),
+    );
+    generated(
+        "docs/10-waste.md",
+        "waste-parts",
+        &parts_table(
+            &[
+                "Has a store for waste",
+                "Makes waste by the tick",
+                "Makes waste as it prints",
+                "Strains it from water",
+                "Composts",
+                "Burns",
+                "Makes smog",
+            ],
+            |_, md| {
+                vec![
+                    md.store.get("waste").is_some_and(|most| *most > zero),
+                    md.waste_rate > zero,
+                    md.print_waste > zero,
+                    md.purify_rate > 0,
+                    md.compost_rate > zero,
+                    md.burn_rate > zero,
+                    md.smog_rate > 0,
+                ]
+            },
+        ),
+    );
+}
+
+// ------------------------------------------------ the other records ---
+
+fn fields_of(value: lang::Value) -> Vec<String> {
+    let lang::Value::Record(r) = value else {
+        panic!("a record");
+    };
+    r.fields.iter().map(|(k, _)| k.clone()).collect()
+}
+
+/// The row of a builtin in `02`'s table of senses names every field of
+/// the record the builtin returns, each in backticks.
+fn row_names(builtin: &str, fields: Vec<String>) {
+    let path = "docs/02-machines/senses.md";
+    let text = read(path);
+    let opener = format!("| `{builtin}(");
+    let row = text
+        .lines()
+        .find(|l| l.starts_with(&opener))
+        .unwrap_or_else(|| panic!("{path} has no row for `{builtin}`"));
+    let unnamed: Vec<&String> = fields
+        .iter()
+        .filter(|f| !row.contains(&format!("`{f}`")))
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "{path}: the row for `{builtin}` does not name, in backticks, the field(s) {unnamed:?} \
+         of the record it returns"
+    );
+}
+
+#[test]
+fn the_rows_of_tile_hear_power_and_water_name_every_field_they_return() {
+    let data = Data::load().expect("the shipped tables load");
+    let map = Map::parse(MAP, &data).expect("the roster's map parses");
+    let mut sim = Sim::with_data(map, data);
+    let per_level = sim.world.data.world.water.parts;
+    // A tick, so that the team has seen the tile its printer stands on.
+    sim.step(&[], &[]);
+    let tile = sim::records::tile_record(&mut sim.world, TeamId(0), TilePos::new(-10, 1));
+    row_names("tile", fields_of(tile));
+    row_names(
+        "hear",
+        fields_of(sim::records::sound_record(&sim::world::Sound {
+            cause: "move".to_string(),
+            pos: TilePos::new(0, 0),
+            loudness: 0,
+            tick: 0,
+        })),
+    );
+    row_names(
+        "power",
+        fields_of(sim::records::power_record(&sim::world::GridFigures {
+            grid: sim::EntityId(0),
+            generation: lang::Num::ZERO,
+            drain: lang::Num::ZERO,
+            stored: lang::Num::ZERO,
+            capacity: lang::Num::ZERO,
+        })),
+    );
+    row_names(
+        "water",
+        fields_of(sim::records::water_record(
+            &sim::world::NetworkFigures {
+                network: sim::EntityId(0),
+                supply: 0,
+                drain: 0,
+                stored: 0,
+                capacity: 0,
+            },
+            per_level,
+        )),
+    );
+}
+
+// ------------------------------------------------------ the language ---
+
+/// The interrupts, in the order the language has them. `after` walks
+/// them with no wildcard arm.
+fn interrupts() -> Vec<lang::Interrupt> {
+    use lang::Interrupt;
+    fn after(kind: Interrupt) -> Option<Interrupt> {
+        match kind {
+            Interrupt::Redeploy => Some(Interrupt::LowPower),
+            Interrupt::LowPower => Some(Interrupt::Fault),
+            Interrupt::Fault => Some(Interrupt::Dying),
+            Interrupt::Dying => Some(Interrupt::Death),
+            Interrupt::Death => None,
+        }
+    }
+    let mut out = vec![Interrupt::Redeploy];
+    while let Some(next) = out.last().copied().and_then(after) {
+        out.push(next);
+    }
+    out
+}
+
+/// Each of the two tables of interrupts, the language's and the
+/// machines', has a row for each kind.
+#[test]
+fn the_tables_of_interrupts_have_a_row_for_each() {
+    for path in [
+        "docs/01-language/execution.md",
+        "docs/02-machines/printing-and-health.md",
+    ] {
+        rows_are(
+            "interrupts",
+            &[(path, "interrupts")],
+            interrupts().iter().map(|i| i.name().to_string()),
+        );
+    }
+}
+
+/// The language's builtins each have a row in its table of what they
+/// cost.
+#[test]
+fn the_table_of_the_languages_builtins_has_a_row_for_each() {
+    rows_are(
+        "the language's builtins",
+        &[("docs/01-language/costs.md", "lang-builtins")],
+        lang::builtins::BUILTINS.iter().map(|b| b.to_string()),
+    );
+}
+
+// That `01`'s cost model names every cost in data, and no other, is the
+// language crate's own test (`lang::data`, T10), which was there first.
+
+// --------------------------------------------------- the starter tree ---
+
+/// The files of the starter tree, by folder.
+fn starter_files() -> Vec<String> {
+    let base = root().join("data/starter");
+    let mut out = Vec::new();
+    for folder in ["robots", "interrupts", "lib"] {
+        let mut names: Vec<String> = std::fs::read_dir(base.join(folder))
+            .unwrap_or_else(|e| panic!("data/starter/{folder}: {e}"))
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .filter(|n| n.ends_with(".py"))
+            .collect();
+        names.sort();
+        out.extend(names.into_iter().map(|n| format!("{folder}/{n}")));
+    }
+    out
+}
+
+#[test]
+fn the_starter_trees_files_in_07_are_what_is_on_disk() {
+    let rows: Vec<Vec<String>> = starter_files().iter().map(|f| vec![code(f)]).collect();
+    generated(
+        "docs/07-interface/editor.md",
+        "starter-files",
+        &table(&["File of the starter tree"], &rows),
+    );
+}
+
+/// The starter tree has a program for every model that runs one, and
+/// for no model that runs none.
+#[test]
+fn the_starter_tree_has_a_program_for_each_model_that_runs_one() {
+    let want: BTreeSet<String> = Model::ALL
+        .iter()
+        .filter_map(|m| m.deployment())
+        .map(|d| format!("robots/{d}.py"))
+        .collect();
+    let has: BTreeSet<String> = starter_files()
+        .into_iter()
+        .filter(|f| f.starts_with("robots/"))
+        .collect();
+    assert_eq!(
+        has, want,
+        "data/starter/robots: a program for each deployment"
+    );
 }

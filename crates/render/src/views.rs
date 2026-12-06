@@ -409,6 +409,40 @@ pub fn key(view: &View, (low, high): (u64, u64), tuning: &Tuning) -> Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `docs/07`, Views: the doc's table has a row for `plain` and for
+    /// each entry of [`VIEWS`], and no other. The table is prose kept by
+    /// hand between `rows:views` marks, as the sim's are
+    /// (`crates/sim/tests/spec_tables.rs`); the renderer checks its own,
+    /// since nothing may depend on this crate.
+    #[test]
+    fn the_docs_table_of_views_has_a_row_for_each() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/07-interface/map.md"
+        );
+        let text = std::fs::read_to_string(path).expect("docs/07-interface/map.md");
+        let body = text
+            .split("<!-- rows:views -->")
+            .nth(1)
+            .and_then(|rest| rest.split("<!-- /rows:views -->").next())
+            .expect("docs/07-interface/map.md has the `rows:views` marks");
+        let mut has: Vec<&str> = body
+            .lines()
+            .filter(|l| l.starts_with('|'))
+            .skip(2)
+            .filter_map(|l| l.split('`').nth(1))
+            .collect();
+        let mut want: Vec<&str> = std::iter::once("plain")
+            .chain(VIEWS.iter().map(|view| view.name))
+            .collect();
+        has.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(
+            has, want,
+            "docs/07-interface/map.md: the table of views has not a row for each view there is"
+        );
+    }
     use crate::power::tests::tile;
     use sim::map::Height;
 

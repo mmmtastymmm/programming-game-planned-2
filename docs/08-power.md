@@ -53,20 +53,30 @@ holds charge in its **battery**: its `charge` attribute, never below zero
 and never above its model's `battery`, the capacity, which is its
 `battery` attribute. A model whose `battery` is zero holds none.
 
-| Model | Battery | Generates | Drains | Recharges bots |
-|---|---|---|---|---|
-| `bot` | yes | a little, its own solar | nothing per tick; its calls cost charge | — |
-| `printer` | yes | yes, more than it uses | per tick, and more while printing | yes |
-| `charger` | yes, large | a little, its own solar | per tick | yes, quickly |
-| `solar` | no | yes | nothing | no |
-| `depot`, `pylon`, `site` | no | nothing | nothing | no |
+The models with some part in power, from
+[data/machines.toml](../data/machines.toml); a model with no row has
+none. This table is written by the code:
+
+<!-- generated:power-parts from data: UPDATE_SPEC=1 cargo test -p sim --test spec_tables -->
+| Model | Has a battery | Generates | Drains by the tick | Drains more as it prints | Bots recharge from it |
+|---|---|---|---|---|---|
+| `bot` | yes | yes | no | no | no |
+| `printer` | yes | yes | yes | yes | yes |
+| `solar` | no | yes | no | no | no |
+| `charger` | yes | yes | no | no | yes |
+| `pump` | no | no | yes | no | no |
+| `incinerator` | no | yes | no | no | no |
+| `purifier` | no | no | yes | no | no |
+<!-- /generated:power-parts -->
+
+A bot drains nothing by the tick: its calls cost charge (below).
 
 Every number is a row of the model in
 [data/machines.toml](../data/machines.toml): `battery`, `generation` and,
 for a building, `drain`, each charge or charge per tick and zero where the
 table says nothing; a printer's `print_drain`; and `recharge_rate` for a
 building bots recharge from. The table above is today's data, not a
-rule: the rules below read the numbers, never the model's name, so a
+rule, and says only which numbers are above zero: the rules below read the numbers, never the model's name, so a
 depot given a drain would go dark like anything else.
 
 **What starts charged.** A bot is printed with a full battery, at no cost

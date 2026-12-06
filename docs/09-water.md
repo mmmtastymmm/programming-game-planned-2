@@ -245,14 +245,30 @@ amount here is a whole number of parts, written in levels wherever a
 table or a program holds it, and the parts on every tile, the ground
 water and what every tank holds together never change.
 
-| Model | Tank | Needs | Does |
-|---|---|---|---|
-| `printer` | yes, small | per tick, and more while printing; its well covers both | — |
-| `pump` | no | nothing | lifts water off a wet tile beside it, while powered |
-| `tank` | yes, large | nothing | holds water |
-| `spout` | no | nothing | pours water onto the tile it faces |
-| `aqueduct` | no | nothing | joins its team's network across its span; runs no program |
-| every other building | no | nothing | joins what it touches |
+The models with some part in the water network, from
+[data/machines.toml](../data/machines.toml); a model with no row has
+none, and joins what it touches. This table is written by the code:
+
+<!-- generated:water-parts from data: UPDATE_SPEC=1 cargo test -p sim --test spec_tables -->
+| Model | Has a tank | Needs water by the tick | Needs more as it prints | Has a well | Lifts water | Pours water |
+|---|---|---|---|---|---|---|
+| `printer` | yes | yes | yes | yes | no | no |
+| `pump` | no | no | no | no | yes | no |
+| `tank` | yes | no | no | no | no | no |
+| `spout` | no | no | no | no | no | yes |
+| `purifier` | yes | no | no | no | no | no |
+<!-- /generated:water-parts -->
+
+What each does:
+
+| Model | Does |
+|---|---|
+| `printer` | — |
+| `pump` | lifts water off a wet tile beside it, while powered |
+| `tank` | holds water |
+| `spout` | pours water onto the tile it faces |
+| `aqueduct` | joins its team's network across its span; runs no program |
+| every other building | joins what it touches |
 
 Every number is a row of the model in
 [data/machines.toml](../data/machines.toml), an amount of water or of
