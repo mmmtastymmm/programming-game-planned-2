@@ -155,7 +155,11 @@ loop:
   driver still reaches a command** (Q32): at speed `0` it runs, without the
   clock, exactly the ticks up to the next one that carries a player's
   command, a scripted team's not counting (Q55) — which is how a
-  `SetSpeed` above zero lands on its agreed tick and resumes.
+  `SetSpeed` above zero lands on its agreed tick and resumes. Between
+  peers it first sends its own sets through that tick, the set that
+  carries the command among them, since that is how the others learn
+  there is a tick to run to; each then sends its own, empty ones the
+  same way. A set is sent once.
 - **The stall** (Q12) is the driver refusing to call `sim.step` until every
   peer's set for the next tick is in hand. The renderer keeps drawing the
   last snapshot. After `stall_report_ticks` (`data/net.toml`, beside
@@ -269,7 +273,11 @@ A **command** is:
 
 - **A tick's set** from a sender is every command of that sender with that
   `tick`, in `seq` order; an empty set is sent explicitly, so absence is
-  never ambiguous.
+  never ambiguous. A sender's set for a tick is taken once and before
+  the tick runs: a second, or one for a tick already run, is refused as
+  a command that cannot be validated is, a desync that names the sender
+  and the tick, and nothing of it enters the log. The host relays only
+  what a joiner says as itself.
 - **Validation at submission** refuses what can never apply — a tile off
   the map, a step not in the list, a `Deploy` naming a deployment other
   than `bot`, `printer`, `depot`, `solar`, `charger`, `pump`, `tank`,
@@ -341,7 +349,12 @@ flow set aside while `on_low_power` runs and the call a flat bot is held
 before (Q63, `01`), and the set of modules already run in this run
 (`01`). Every `num` is its i128; every
 `str` its UTF-8 bytes length-prefixed; every collection its elements in
-iteration order.
+iteration order. An action in progress is its name, the ticks it has
+left and what it will do: a tag for the kind of effect, fixed once and
+never taken from the order the kinds are declared in, then the effect's
+fields in this encoding — a position its x and y, an entity its id, a
+model its name, a field that may be absent a byte saying which — and
+never the text a build prints for it.
 
 The sounds of the tick just run are hashed after the machines, in emission
 order — cause, position, loudness, tick — since `hear()` reads them next
