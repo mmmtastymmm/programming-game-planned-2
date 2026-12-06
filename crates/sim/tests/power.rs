@@ -853,6 +853,84 @@ fn a_wire_plan_that_cannot_be_carried_out_is_dropped() {
     assert!(s.validate(&bad).is_err());
 }
 
+/// What a bot of team 0 logs of `plans(kind)` for each of `kinds`, the
+/// list or `refused` for a `ValueError`; with `planned`, the team holds a
+/// wire plan on (0, 0) as it asks.
+fn plans_read(kinds: &[&str], planned: bool) -> Vec<String> {
+    let mut s = sim();
+    let b = bot(&mut s, T0, at(-1, 0), "100");
+    // One tick first: a wire plan goes only on ground the team has seen.
+    run(&mut s, vec![], 1);
+    let mut program = String::new();
+    for kind in kinds {
+        program.push_str(&format!(
+            "try:\n    log('{kind}', plans('{kind}'))\nexcept ValueError:\n    log('{kind}', 'refused')\n"
+        ));
+    }
+    program.push_str("wait(1000)\n");
+    let mut opening = vec![deploy(0, "bot", &program)];
+    if planned {
+        opening.push(Command::new(
+            2,
+            T0,
+            0,
+            CommandKind::Mark {
+                at: at(0, 0),
+                plan: PlanKind::Wire,
+                value: Some("wire".into()),
+            },
+        ));
+    }
+    let lines = run(&mut s, opening, 2);
+    let held = s
+        .world
+        .map
+        .positions()
+        .into_iter()
+        .any(|p| s.world.plans(T0, p).is_some());
+    assert_eq!(held, planned, "the team holds a plan only when given one");
+    lines_of(&lines, b)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// `docs/02`: `plans` takes six kinds, and a kind that is none of them is
+/// a `ValueError` whether or not the team holds a plan (P17).
+#[test]
+fn plans_refuses_a_kind_that_is_none_while_the_team_holds_no_plan() {
+    assert_eq!(
+        plans_read(&["nonsense", "", "Wire"], false),
+        ["nonsense refused", " refused", "Wire refused"]
+    );
+}
+
+#[test]
+fn plans_refuses_a_kind_that_is_none_while_the_team_holds_a_plan() {
+    assert_eq!(
+        plans_read(&["nonsense", "wire", "paint"], true),
+        ["nonsense refused", "wire [(0, 0, True)]", "paint []"]
+    );
+}
+
+#[test]
+fn plans_of_each_kind_is_an_empty_list_while_the_team_holds_no_plan() {
+    assert_eq!(
+        plans_read(
+            &["paint", "overlay", "building", "wire", "ground", "pipe"],
+            false
+        ),
+        [
+            "paint []",
+            "overlay []",
+            "building []",
+            "wire []",
+            "ground []",
+            "pipe []"
+        ]
+    );
+}
+
 #[test]
 fn a_team_that_is_out_loses_its_wires_and_its_grids() {
     let mut s = sim();

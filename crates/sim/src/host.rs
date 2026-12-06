@@ -210,14 +210,16 @@ impl<'a> GameHost<'a> {
             return Err(type_error());
         };
         let kind = str_arg(kind)?;
+        // Before the walk: a kind that is none of the six is refused
+        // whether or not the team holds a plan (`docs/02`, P17).
+        let Some(kind) = crate::command::PlanKind::from_name(&kind) else {
+            return Err(value_error());
+        };
         let team = self.team();
         let mut out = Vec::new();
         for p in self.world.map.positions() {
             let Some(plans) = self.world.plans(team, p) else {
                 continue;
-            };
-            let Some(kind) = crate::command::PlanKind::from_name(&kind) else {
-                return Err(value_error());
             };
             if let Some(pl) = plans.of(kind) {
                 let v = match pl {
