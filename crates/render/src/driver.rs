@@ -775,7 +775,7 @@ impl Driver {
             return;
         }
         self.accumulated += dt;
-        let period = 1.0 / self.speed as f64;
+        let mut period = 1.0 / self.speed as f64;
         // A frame far longer than a tick runs a bounded number of ticks, so
         // a stalled window catches up gracefully instead of freezing.
         let mut ran = 0u32;
@@ -792,6 +792,17 @@ impl Driver {
             if self.ended.is_some() || self.desync.is_some() {
                 break;
             }
+            // The speed is taken afresh for every tick (`docs/06`, The
+            // driver), so the tick a `SetSpeed` lands on is the last the
+            // frame runs at the old speed (P24). A pause ends the frame
+            // there and keeps none of its time: paused, the clock is not
+            // consulted, and every peer stops on that tick whatever its
+            // frames. Another speed paces what is left of the frame.
+            if self.speed == 0 {
+                self.accumulated = 0.0;
+                break;
+            }
+            period = 1.0 / self.speed as f64;
         }
         self.stalled = 0.0;
         self.stall = None;
@@ -1063,18 +1074,25 @@ mod tests {
         assert_eq!(agreed, 8, "tick + delay");
         d.advance(1.0);
         assert_eq!(d.speed, 0, "the SetSpeed landed on its tick");
-        assert_eq!(d.tick, 15, "the clock ran the rest of the second");
+        assert_eq!(
+            d.tick, 8,
+            "the frame ran on past the tick the pause landed on"
+        );
         // Paused: nothing runs until a command is in the log, then exactly
         // the ticks up to it.
         d.advance(5.0);
-        assert_eq!(d.tick, 15);
+        assert_eq!(d.tick, 8);
         let agreed = d.submit(CommandKind::SetSpeed(20)).unwrap();
-        assert_eq!(agreed, 18);
+        assert_eq!(agreed, 11);
         d.advance(0.001);
-        assert_eq!(d.tick, 18, "ran up to the command's tick without the clock");
+        assert_eq!(d.tick, 11, "ran up to the command's tick without the clock");
         assert_eq!(d.speed, 20);
+        // The pause kept none of the second it landed in: the first tick
+        // after it is a whole period away.
+        d.advance(0.04);
+        assert_eq!(d.tick, 11, "the time the pause cut short ran later");
         d.advance(0.5);
-        assert_eq!(d.tick, 28);
+        assert_eq!(d.tick, 21);
     }
 
     #[test]
@@ -1115,17 +1133,17 @@ mod tests {
         d.advance(0.5);
         d.submit(CommandKind::SetSpeed(0)).unwrap();
         d.advance(1.0);
-        assert_eq!((d.speed, d.tick), (0, 15));
+        assert_eq!((d.speed, d.tick), (0, 8));
         // Paused: the script's tick-30 entry is in the log, and the driver
         // does not run to it (P6).
         d.advance(5.0);
-        assert_eq!(d.tick, 15, "ran on to a scripted team's command");
+        assert_eq!(d.tick, 8, "ran on to a scripted team's command");
         // A player's command: the driver runs exactly to its tick.
         let agreed = d.submit(CommandKind::SetSpeed(20)).unwrap();
-        assert_eq!(agreed, 18);
+        assert_eq!(agreed, 11);
         d.advance(0.001);
         assert_eq!(
-            d.tick, 18,
+            d.tick, 11,
             "stopped at the player's command, not the script's"
         );
     }
@@ -1376,6 +1394,291 @@ mod tests {
             }
         }
         assert_one_match(&a, &b);
+    }
+
+    /// P24: the tick a `SetSpeed` lands on is the last its frame runs at
+    /// the old speed, and what is left of the frame goes at the new one.
+    #[test]
+    fn a_change_of_speed_paces_what_is_left_of_its_frame() {
+        // Five ticks in, a `SetSpeed` agreed for tick 8, then one frame
+        // of a little over a second: three tenths of it reach tick 8 at
+        // speed 10, and the 0.72 s left is spent at the new speed.
+        let after = |speed: u64| {
+            let mut d = driver();
+            d.advance(0.5);
+            assert_eq!(d.submit(CommandKind::SetSpeed(speed)).unwrap(), 8);
+            d.advance(1.02);
+            assert_eq!(d.speed, speed);
+            d
+        };
+        let mut d = after(20);
+        assert_eq!(d.tick, 22, "0.72 s at twenty a second is fourteen ticks");
+        d.advance(0.04);
+        assert_eq!(d.tick, 23, "the 0.02 s left over was dropped");
+        let mut d = after(2);
+        assert_eq!(d.tick, 9, "0.72 s at two a second is one tick");
+        d.advance(0.3);
+        assert_eq!(d.tick, 10, "the 0.22 s left over was dropped");
+    }
+
+    /// Every driver in turn takes a frame, `rounds` times over; the frame
+    /// of each is its own length, `dts` taken round and round.
+    fn run(peers: &mut [Driver], dts: &[f64], rounds: usize) {
+        for _ in 0..rounds {
+            for (d, dt) in peers.iter_mut().zip(dts.iter().cycle()) {
+                d.advance(*dt);
+            }
+        }
+    }
+
+    /// Every driver holds the one match the first does.
+    fn assert_all_one_match(peers: &[Driver]) {
+        for d in peers {
+            assert_one_match(&peers[0], d);
+        }
+    }
+
+    /// P24: running, the peer at `submitter` pauses the match, and every
+    /// peer stops on the agreed tick, whatever the length of its frames —
+    /// `dts`, a peer each — having sent no set past it.
+    fn peers_pause_on_the_agreed_tick(peers: &mut [Driver], dts: &[f64], submitter: usize) {
+        run(peers, dts, 12);
+        let agreed = peers[submitter].submit(CommandKind::SetSpeed(0)).unwrap();
+        run(peers, dts, 40);
+        for d in peers.iter() {
+            assert_eq!(
+                (d.speed, d.tick),
+                (0, agreed),
+                "team {}, frames of {dts:?}, did not stop on the tick the pause landed on",
+                d.player.0
+            );
+        }
+        for d in peers.iter() {
+            assert_eq!(
+                d.sent_through,
+                Some(agreed),
+                "team {}, frames of {dts:?}, sent a set past the pause",
+                d.player.0
+            );
+        }
+        assert_all_one_match(peers);
+    }
+
+    #[test]
+    fn two_peers_whose_frames_differ_pause_on_one_tick() {
+        // Frames of several ticks each, so the pause lands inside one: the
+        // peer whose frame ran on past it stopped a tick after the other
+        // (I28).
+        for dts in [[0.25, 0.35], [0.35, 0.25], [0.3, 0.2]] {
+            for submitter in 0..2 {
+                let (a, b) = peers();
+                peers_pause_on_the_agreed_tick(&mut [a, b], &dts, submitter);
+            }
+        }
+    }
+
+    #[test]
+    fn a_peer_with_time_left_in_the_frame_it_pauses_in_sends_no_set_past_the_pause() {
+        // One peer's frames are a tick or less and the other's are longer:
+        // the second waits on the first with time in hand, and once
+        // stopped on the pause's tick with the first, having sent its set
+        // for the tick after.
+        for dts in [[0.1, 0.25], [0.25, 0.1], [0.04, 0.35], [1.0, 0.07]] {
+            for submitter in 0..2 {
+                let (a, b) = peers();
+                peers_pause_on_the_agreed_tick(&mut [a, b], &dts, submitter);
+            }
+        }
+    }
+
+    /// Three teams in a row, each with a deposit to its north: 9 by 5,
+    /// origin at the centre, so x in -4..=4 and y in -2..=2. The map the
+    /// repo ships has two teams.
+    const THREE: &str = r#"
+name = "three"
+speed = 10
+width = 9
+height = 5
+ground_water = 20
+terrain = """
+.........
+.o..o..o.
+.........
+.........
+.........
+"""
+heights = """
+444444444
+444444444
+444444444
+444444444
+444444444
+"""
+[deposit_default]
+cap = 50
+regrowth = 1
+amount = 50
+[[team]]
+start = [-3, -1]
+[[team]]
+start = [0, -1]
+[[team]]
+start = [3, -1]
+"#;
+
+    /// Three peers over a mesh, the player of each one of `THREE`'s teams.
+    fn three_peers() -> [Driver; 3] {
+        let ends =
+            net::exchange::Loopback::mesh([(TeamId(0), &[]), (TeamId(1), &[]), (TeamId(2), &[])]);
+        ends.map(|end| {
+            let me = end.me();
+            Driver::with_exchange(THREE, &[], me, opening(), Box::new(end)).unwrap()
+        })
+    }
+
+    #[test]
+    fn three_peers_whose_frames_differ_pause_on_one_tick() {
+        for submitter in 0..3 {
+            let mut peers = three_peers();
+            assert_eq!(
+                peers[0].remote_peers,
+                BTreeSet::from([TeamId(1), TeamId(2)])
+            );
+            peers_pause_on_the_agreed_tick(&mut peers, &[0.25, 0.35, 0.3], submitter);
+        }
+    }
+
+    /// Paused on one tick, the peer at `submitter` submits: every driver
+    /// runs exactly to the agreed tick (Q32) and holds one match there,
+    /// and its `SetSpeed` above zero resumes them all (P15).
+    fn the_paused_reach_the_command_of(peers: &mut [Driver], submitter: usize) {
+        let at = peers[0].tick;
+        let delay = peers[0].delay;
+        // A driver compares one hash a tick from each of the others.
+        let others = peers.len() as u64 - 1;
+        let compared: Vec<u64> = peers.iter().map(|d| d.hashes_compared).collect();
+        for d in peers.iter() {
+            assert_eq!((d.speed, d.tick), (0, at), "team {}", d.player.0);
+        }
+        let agreed = peers[submitter].submit(CommandKind::SetSpeed(0)).unwrap();
+        assert_eq!(agreed, at + delay, "tick + delay");
+        run(peers, &[0.1], 10);
+        for (d, compared) in peers.iter().zip(compared) {
+            assert_eq!(
+                d.tick, agreed,
+                "team {} did not run exactly to the command's tick",
+                d.player.0
+            );
+            assert_eq!(d.speed, 0);
+            assert_eq!(
+                d.hashes_compared,
+                compared + delay * others,
+                "team {} did not compare every peer's hash for the ticks it ran",
+                d.player.0
+            );
+        }
+        assert_all_one_match(peers);
+        // The command that ends a pause arrives the same way.
+        let agreed = peers[submitter].submit(CommandKind::SetSpeed(10)).unwrap();
+        run(peers, &[0.1], 20);
+        for d in peers.iter() {
+            assert_eq!(d.speed, 10, "team {} did not resume", d.player.0);
+            assert!(d.tick > agreed + 5, "team {}: {}", d.player.0, d.tick);
+            assert!(d.desync.is_none() && d.stall.is_none());
+        }
+    }
+
+    /// I29: three peers paused on one tick by a `SetSpeed(0)` of the
+    /// last's, then the one at `submitter` submits.
+    fn three_paused_peers_reach_the_command_of(submitter: usize) {
+        let mut peers = three_peers();
+        run(&mut peers, &[0.1], 30);
+        peers[2].submit(CommandKind::SetSpeed(0)).unwrap();
+        run(&mut peers, &[0.1], 40);
+        the_paused_reach_the_command_of(&mut peers, submitter);
+    }
+
+    #[test]
+    fn three_paused_peers_reach_the_command_the_first_submits() {
+        three_paused_peers_reach_the_command_of(0);
+    }
+
+    #[test]
+    fn three_paused_peers_reach_the_command_the_second_submits() {
+        three_paused_peers_reach_the_command_of(1);
+    }
+
+    #[test]
+    fn three_paused_peers_reach_the_command_the_third_submits() {
+        three_paused_peers_reach_the_command_of(2);
+    }
+
+    /// I29: a host with a scripted team beside it, and a joiner, paused;
+    /// the one at `submitter` submits. The host is team 0 of `THREE`, the
+    /// script team 1 and the joiner team 2. The script has an entry on a
+    /// tick between the pause and the command, which the host, who loaded
+    /// the script, does not run to, and the joiner, who is sent it as any
+    /// peer's set, does: they meet on the command's tick all the same.
+    fn a_paused_host_with_a_script_and_a_joiner_reach_the_command_of(submitter: usize) {
+        let delay = Data::load().unwrap().net.delay;
+        // Paused by a command sent before the first tick, the match stops
+        // on tick `delay`, and a command sent then is for twice that.
+        let late = delay + 1;
+        assert!(
+            late < delay * 2,
+            "no tick between the pause and the command"
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "pg2-host-script-{submitter}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = |tick: u64, x: i32, y: i32| {
+            format!(
+                "[[command]]\ntick = {tick}\nkind = \"Mark\"\nat = [{x}, {y}]\nplan = \"building\"\nvalue = \"depot\"\n"
+            )
+        };
+        let script = format!("name = \"late\"\n{}{}", mark(0, 1, 0), mark(late, 1, 1));
+        std::fs::write(dir.join("script.toml"), script).unwrap();
+        let [host_end, joiner_end] =
+            net::exchange::Loopback::mesh([(TeamId(0), &[TeamId(1)]), (TeamId(2), &[])]);
+        let host = Driver::with_exchange(THREE, &[&dir], TeamId(0), opening(), Box::new(host_end))
+            .unwrap();
+        let joiner =
+            Driver::with_exchange(THREE, &[], TeamId(2), opening(), Box::new(joiner_end)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(host.remote_peers, BTreeSet::from([TeamId(2)]));
+        assert_eq!(joiner.remote_peers, BTreeSet::from([TeamId(0), TeamId(1)]));
+        let mut peers = [host, joiner];
+        let scripted = |d: &Driver| {
+            d.log
+                .commands()
+                .any(|c| c.tick == late && c.sender == TeamId(1))
+        };
+        assert_eq!(peers[1].submit(CommandKind::SetSpeed(0)).unwrap(), delay);
+        run(&mut peers, &[0.1], 20);
+        // Paused, neither runs to the script's entry: the host knows it for
+        // a script's, and the joiner has not been sent it.
+        for d in &peers {
+            assert_eq!((d.speed, d.tick), (0, delay), "team {}", d.player.0);
+        }
+        assert!(scripted(&peers[0]) && !scripted(&peers[1]));
+        the_paused_reach_the_command_of(&mut peers, submitter);
+        assert!(
+            scripted(&peers[1]),
+            "the joiner never took the script's entry"
+        );
+    }
+
+    #[test]
+    fn a_paused_host_with_a_script_and_a_joiner_reach_the_command_the_host_submits() {
+        a_paused_host_with_a_script_and_a_joiner_reach_the_command_of(0);
+    }
+
+    #[test]
+    fn a_paused_host_with_a_script_and_a_joiner_reach_the_command_the_joiner_submits() {
+        a_paused_host_with_a_script_and_a_joiner_reach_the_command_of(1);
     }
 
     /// A driver against a hand-driven end: the test plays team 1.
@@ -1772,7 +2075,10 @@ mod tests {
         d.advance(1.0);
         assert_eq!(d.speed, 0, "the match paused");
         d.submit(CommandKind::SetSpeed(10)).unwrap();
+        // Paused, the frame runs to the command without the clock and
+        // spends none of its time; the next runs on at the speed resumed.
         d.advance(2.0);
+        d.advance(1.0);
         assert!(d.tick > 40, "{}", d.tick);
         let replay = d.replay();
         assert_eq!(replay.team, Some(d.player), "the saver's team is in it");
