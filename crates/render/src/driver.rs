@@ -63,8 +63,10 @@ impl Snapshots {
 /// (Q12, Q38): the peers awaited and how long this driver has waited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stall {
-    /// The tick the driver cannot run yet.
+    /// The lowest tick the driver waits on a set for: the next one, or,
+    /// paused, one of those up to the tick that carries the command.
     pub tick: u64,
+    /// The peers whose set for that tick is missing.
     pub awaited: Vec<TeamId>,
     /// Real seconds waited so far.
     pub waited: f64,
@@ -775,7 +777,7 @@ impl Driver {
             self.flush_local_sets(target);
             let all_ready = (self.tick.saturating_add(1)..=target).all(|t| self.ready(t));
             if !all_ready {
-                self.stall(dt);
+                self.stall(dt, target);
                 return;
             }
             // A tick that ends the match or finds a desync is the last.
@@ -794,7 +796,7 @@ impl Driver {
         while self.accumulated >= period && ran < 64 {
             let next = self.tick.saturating_add(1);
             if !self.ready(next) {
-                self.stall(dt);
+                self.stall(dt, next);
                 return;
             }
             self.run_tick();
@@ -880,7 +882,11 @@ impl Driver {
         }
     }
 
-    fn stall(&mut self, dt: f64) {
+    /// Wait a frame on the sets for the ticks through `through`, the last
+    /// tick this frame would have run: the next one, or, paused, the one
+    /// that carries the command. Past the threshold the report names the
+    /// lowest of those ticks a peer's set is missing for, and those peers.
+    fn stall(&mut self, dt: f64, through: u64) {
         self.stalled += dt;
         let threshold = if self.speed == 0 {
             self.stall_report_ticks as f64
@@ -888,18 +894,30 @@ impl Driver {
             self.stall_report_ticks as f64 / self.speed as f64
         };
         if self.stalled >= threshold {
-            let tick = self.tick.saturating_add(1);
+            let next = self.tick.saturating_add(1);
+            let (tick, awaited) = (next..=through)
+                .map(|t| (t, self.log_missing(t)))
+                .find(|(_, awaited)| !awaited.is_empty())
+                .unwrap_or((next, Vec::new()));
             self.stall = Some(Stall {
                 tick,
-                awaited: self.log_missing(tick),
+                awaited,
                 waited: self.stalled,
             });
         }
     }
 
-    /// The peers whose set for `tick` is missing.
+    /// The peers awaited before `tick` can run: those whose set for it is
+    /// missing, and for the first tick those whose opening set (tick 0) is,
+    /// as `ready` has it.
     fn log_missing(&self, tick: u64) -> Vec<TeamId> {
-        self.log.missing_for(tick)
+        let mut missing = self.log.missing_for(tick);
+        if tick == 1 {
+            missing.extend(self.log.missing_for(0));
+            missing.sort();
+            missing.dedup();
+        }
+        missing
     }
 
     /// The match so far as a replay (Q36): the map's bytes, every command
@@ -1219,6 +1237,141 @@ mod tests {
         assert!(d.stall.is_none());
         assert_eq!(d.tick, lands, "the match ended on the resign's tick");
         assert_eq!(d.ended, Some(Some(TeamId(1))), "the Fool stands alone");
+    }
+
+    #[test]
+    fn a_paused_stall_reports_the_lowest_tick_a_set_is_missing_for() {
+        // Paused, A submits: it waits on team 1's set for every tick up to
+        // the command's, and team 1 sends them one at a time.
+        let (mut a, mut end) = paused_against_the_test();
+        let next = a.tick + 1;
+        let agreed = a.submit(CommandKind::SetSpeed(0)).unwrap();
+        assert!(agreed >= next + 2, "a run of fewer than three ticks");
+        assert!(
+            (next + 1..=agreed).all(|t| !a.log.has_set(TeamId(1), t)),
+            "team 1's set for a tick past the next is in hand already"
+        );
+        let mut team_1_sends = |tick: u64| {
+            end.send(&Message::Set {
+                sender: TeamId(1),
+                tick,
+                commands: vec![],
+            });
+        };
+        // The next tick's sets are in hand, team 1's perhaps since before
+        // the pause, and the one after's are not.
+        if !a.log.has_set(TeamId(1), next) {
+            team_1_sends(next);
+        }
+        a.advance(1.0);
+        assert!(a.desync.is_none(), "{:?}", a.desync);
+        assert_eq!(a.tick + 1, next, "A ran without team 1's sets");
+        assert!(a.stall.is_none(), "reported too early");
+        for _ in 0..a.stall_report_ticks {
+            a.advance(1.0);
+        }
+        let stall = a
+            .stall
+            .clone()
+            .expect("a stall report after stall_report_ticks");
+        assert_eq!(stall.tick, next + 1, "not the tick whose set is missing");
+        assert_eq!(stall.awaited, vec![TeamId(1)]);
+        assert_eq!(stall.peers(), "team 1");
+        assert!(
+            stall.waited >= a.stall_report_ticks as f64,
+            "waited {}",
+            stall.waited
+        );
+        // That set arrives, and the report moves on to the next one missing.
+        team_1_sends(next + 1);
+        a.advance(0.1);
+        let stall = a.stall.clone().expect("still stalled");
+        assert_eq!(
+            (stall.tick, stall.awaited),
+            (next + 2, vec![TeamId(1)]),
+            "not the next tick whose set is missing"
+        );
+        assert_eq!(a.tick + 1, next, "A ran without team 1's sets");
+        // The rest arrive: A runs to its command and the report clears.
+        for tick in next + 2..=agreed {
+            team_1_sends(tick);
+        }
+        a.advance(0.1);
+        assert_eq!(a.tick, agreed, "A did not reach its command");
+        assert!(a.stall.is_none());
+    }
+
+    #[test]
+    fn a_running_stall_reports_the_next_tick_whatever_later_set_is_in_hand() {
+        let (mut a, mut end) = against_the_test();
+        for _ in 0..10 {
+            a.advance(0.1);
+            answer(&mut end);
+        }
+        // Team 1 stops answering: A runs what it has the sets for and waits.
+        for _ in 0..3 {
+            a.advance(0.1);
+        }
+        let next = a.tick + 1;
+        assert!(a.stall.is_none(), "reported too early");
+        // A later tick's set in hand changes nothing: running, the driver
+        // waits on the next tick alone.
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: next + 1,
+            commands: vec![],
+        });
+        for _ in 0..30 {
+            a.advance(0.11);
+        }
+        assert_eq!(a.tick + 1, next, "A ran without team 1's set");
+        let stall = a
+            .stall
+            .clone()
+            .expect("a stall report after stall_report_ticks");
+        assert_eq!(stall.tick, next);
+        assert_eq!(stall.awaited, vec![TeamId(1)]);
+        assert!(stall.waited >= 3.0, "waited {}", stall.waited);
+        // The set arrives: both ticks run and the report clears.
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: next,
+            commands: vec![],
+        });
+        a.advance(0.1);
+        assert_eq!(a.tick, next + 1);
+        assert!(a.stall.is_none());
+    }
+
+    #[test]
+    fn a_stall_on_an_opening_set_names_the_first_tick_and_the_peer() {
+        // Tick 0 is never stepped: its sets apply with tick 1's, so tick 1
+        // waits on both. Team 1's set for tick 1 is in hand and its opening
+        // set is not.
+        let (mut a, mut end) = against_the_test();
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: 1,
+            commands: vec![],
+        });
+        for _ in 0..30 {
+            a.advance(0.11);
+        }
+        assert_eq!(a.tick, 0, "a tick ran without team 1's opening set");
+        let stall = a
+            .stall
+            .clone()
+            .expect("a stall report after stall_report_ticks");
+        assert_eq!(stall.tick, 1);
+        assert_eq!(stall.awaited, vec![TeamId(1)]);
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: 0,
+            commands: vec![],
+        });
+        a.advance(0.1);
+        assert_eq!(a.tick, 1);
+        assert!(a.stall.is_none());
     }
 
     fn map_text() -> String {
