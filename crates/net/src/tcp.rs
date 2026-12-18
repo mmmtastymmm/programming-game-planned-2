@@ -70,7 +70,20 @@ fn reader(
     let mut r = BufReader::new(stream);
     // A clean end and an error both mean the same thing here: the peer is
     // gone, and the sets it carried are not coming.
-    while let Ok(Some(m)) = read_frame(&mut r) {
+    loop {
+        let m = match read_frame(&mut r) {
+            Ok(Some(m)) => m,
+            Ok(None) => break,
+            // The socket's own error, or a frame that will not decode,
+            // which leaves the stream unusable: nothing more of it is
+            // read, so hang up, and the peer hears of it rather than going
+            // on sending to nobody. A socket already gone has nothing to
+            // shut.
+            Err(_) => {
+                let _ = r.get_ref().shutdown(Shutdown::Both);
+                break;
+            }
+        };
         if let Some(sender) = m.sender() {
             // A joiner speaks as itself. What it says as another team goes
             // to nobody, and ends the reading as a frame that will not
@@ -86,6 +99,12 @@ fn reader(
                     write_to(&l.writer, &m);
                 }
             }
+        } else if team.is_some() {
+            // The handshake ended before the match began (`host_on`): what
+            // a joiner says of it now is no part of the match, and goes to
+            // nobody. It costs the joiner nothing, as when the driver was
+            // left to ignore it.
+            continue;
         }
         if tx.send(Event::Message(m)).is_err() {
             return;
@@ -461,6 +480,95 @@ mod tests {
             vec![Event::Message(Message::Bye { sender: TeamId(2) })]
         );
         assert_eq!(collect(&mut host, 1), vec![Event::Lost(TeamId(2))]);
+    }
+
+    /// P22: a frame that will not decode ends the reading as a message
+    /// under another team's name does, and the host hangs up the same way,
+    /// so the joiner that sent it hears it is out of the match.
+    #[test]
+    fn a_joiner_sending_a_frame_that_will_not_decode_is_hung_up_on_and_is_lost() {
+        let teams = [TeamId(0), TeamId(1), TeamId(2), TeamId(3)];
+        let (h, addr) = start_host(vec![TeamId(1), TeamId(2), TeamId(3)]);
+        let mut a = connect(addr, &teams);
+        let mut b = connect(addr, &teams);
+        let mut c = connect(addr, &teams);
+        let mut host = h.join().unwrap();
+
+        // A frame of one byte, which is no message's.
+        a.links[0]
+            .writer
+            .lock()
+            .unwrap()
+            .write_all(&[1, 0, 0, 0, 99])
+            .unwrap();
+        let bye = Event::Message(Message::Bye { sender: TeamId(1) });
+        assert_eq!(collect(&mut c, 1), vec![bye.clone()]);
+        assert_eq!(collect(&mut b, 1), vec![bye]);
+        assert_eq!(collect(&mut host, 1), vec![Event::Lost(TeamId(1))]);
+        // The host hung up on it: it hears no more of the match.
+        assert_eq!(
+            collect(&mut a, 3),
+            vec![
+                Event::Lost(TeamId(0)),
+                Event::Lost(TeamId(2)),
+                Event::Lost(TeamId(3))
+            ]
+        );
+
+        // The joiners left are still heard by everyone left.
+        let set = Message::Set {
+            sender: TeamId(3),
+            tick: 4,
+            commands: vec![],
+        };
+        c.send(&set);
+        assert_eq!(collect(&mut host, 1), vec![Event::Message(set.clone())]);
+        assert_eq!(collect(&mut b, 1), vec![Event::Message(set)]);
+    }
+
+    /// P22: the handshake is over once the match has begun. What a joiner
+    /// says of it after that reaches neither the host's driver nor a
+    /// joiner, and the joiner that said it is still in the match.
+    #[test]
+    fn a_handshake_message_sent_mid_match_reaches_no_driver() {
+        let teams = [TeamId(0), TeamId(1), TeamId(2), TeamId(3)];
+        let (h, addr) = start_host(vec![TeamId(1), TeamId(2), TeamId(3)]);
+        let mut a = connect(addr, &teams);
+        let mut b = connect(addr, &teams);
+        let mut c = connect(addr, &teams);
+        let mut host = h.join().unwrap();
+
+        a.send(&Message::Hello {
+            protocol: PROTOCOL,
+            map_hash: ID.map_hash,
+            delay: ID.delay,
+        });
+        a.send(&Message::Welcome { team: TeamId(2) });
+        a.send(&Message::Refuse {
+            reason: "no".into(),
+        });
+        // A socket delivers in order, so the set arriving first is three
+        // messages that were passed to nobody.
+        let set = Message::Set {
+            sender: TeamId(1),
+            tick: 4,
+            commands: vec![],
+        };
+        a.send(&set);
+        assert_eq!(collect(&mut host, 1), vec![Event::Message(set.clone())]);
+        assert_eq!(collect(&mut b, 1), vec![Event::Message(set.clone())]);
+        assert_eq!(collect(&mut c, 1), vec![Event::Message(set)]);
+
+        // And the joiner that said them still hears the match.
+        let hash = Message::Hash {
+            sender: TeamId(0),
+            tick: 4,
+            hash: 99,
+        };
+        host.send(&hash);
+        assert_eq!(collect(&mut a, 1), vec![Event::Message(hash.clone())]);
+        assert_eq!(collect(&mut b, 1), vec![Event::Message(hash)]);
+        assert!(host.poll().is_empty(), "the host heard more of it");
     }
 
     #[test]

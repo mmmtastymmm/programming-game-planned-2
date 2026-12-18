@@ -563,10 +563,14 @@ impl Driver {
 
     /// Take what the peers sent: their sets into the log, their hashes
     /// against this driver's own, their goodbyes out of the awaited set.
+    /// Once a desync is recorded no set is taken, in that frame's batch or
+    /// any later: the match has stopped, and the log is as it stood. A
+    /// hash is still compared and a goodbye still heeded, which change
+    /// neither the log nor the first report.
     fn receive(&mut self) {
         let Some(x) = &mut self.exchange else { return };
         let events = x.poll();
-        for e in events {
+        'batch: for e in events {
             match e {
                 Event::Message(Message::Set {
                     sender,
@@ -574,6 +578,12 @@ impl Driver {
                     commands,
                 }) => {
                     if !self.remote_peers.contains(&sender) {
+                        continue;
+                    }
+                    // A desync stops the match (`docs/06`, The state hash):
+                    // no tick runs after one, so a set that arrives after
+                    // it is applied by nobody and is dropped.
+                    if self.desync.is_some() {
                         continue;
                     }
                     // A sender's set for a tick is taken once, and before
@@ -599,7 +609,9 @@ impl Driver {
                             own: None,
                             report,
                         });
-                        return;
+                        // The rest of the batch is read as what arrives
+                        // after a desync is: a peer leaving is among it.
+                        continue 'batch;
                     }
                     for c in &commands {
                         let checked = match &self.engine {
@@ -620,7 +632,7 @@ impl Driver {
                                 own: None,
                                 report,
                             });
-                            return;
+                            continue 'batch;
                         }
                     }
                     self.log.submit_set(sender, tick, commands);
@@ -1993,6 +2005,111 @@ start = [3, -1]
             );
             assert!(a.events.contains(&desync.report), "{:?}", a.events);
             assert_eq!(a.replay().commands, before.commands);
+        }
+    }
+
+    /// A driver some ticks into a match with the test, every set it was
+    /// answered with taken, and its hash for a tick it has run.
+    fn settled_against_the_test() -> (Driver, net::exchange::Loopback, (u64, u64)) {
+        let (mut a, mut end) = against_the_test();
+        let mut hashes = Vec::new();
+        for _ in 0..5 {
+            a.advance(0.1);
+            hashes.extend(answer(&mut end));
+        }
+        a.advance(0.0);
+        assert!(a.tick >= 3 && a.desync.is_none(), "{:?}", a.desync);
+        let ran = *hashes.first().expect("A's hash for a tick");
+        (a, end, ran)
+    }
+
+    /// What team 1 says that A takes for a desync: over a hash, a tick A
+    /// ran hashed differently; otherwise a set for a tick A has run.
+    fn disagreement(a: &Driver, over_a_hash: bool, ran: (u64, u64)) -> Message {
+        if over_a_hash {
+            Message::Hash {
+                sender: TeamId(1),
+                tick: ran.0,
+                hash: ran.1 ^ 1,
+            }
+        } else {
+            Message::Set {
+                sender: TeamId(1),
+                tick: a.tick,
+                commands: vec![],
+            }
+        }
+    }
+
+    /// P22: a desync stops the match, so a set that arrives after one is
+    /// applied by nobody. It is dropped — whichever way the desync was
+    /// found, and whether the set is behind it in one frame's batch or
+    /// comes in a later frame — and the log and the replay saved from it
+    /// are as they stood at the desync.
+    #[test]
+    fn a_set_sent_after_a_desync_leaves_the_log_and_the_replay_as_they_stood() {
+        for (over_a_hash, same_frame) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let case = format!("over a hash: {over_a_hash}, in the same frame: {same_frame}");
+            let (mut a, mut end, ran) = settled_against_the_test();
+            // A tick A has not run and holds no set of team 1's for.
+            let ahead = a.tick + 5;
+            assert!(!a.log.has_set(TeamId(1), ahead), "{case}");
+            let log = a.log.clone();
+            let commands = a.replay().commands;
+
+            end.send(&disagreement(&a, over_a_hash, ran));
+            let at_the_desync = (!same_frame).then(|| {
+                a.advance(0.0);
+                assert!(a.desync.is_some(), "{case}");
+                a.replay()
+            });
+            end.send(&Message::Set {
+                sender: TeamId(1),
+                tick: ahead,
+                commands: vec![Command::new(ahead, TeamId(1), 0, CommandKind::SetSpeed(2))],
+            });
+            a.advance(0.0);
+            let desync = a.desync.clone().expect("a desync report");
+            assert_eq!(a.log, log, "{case}");
+            assert_eq!(a.replay().commands, commands, "{case}");
+            if let Some(replay) = at_the_desync {
+                assert_eq!(a.replay(), replay, "{case}");
+            }
+            // And the frames after change nothing more.
+            let replay = a.replay();
+            a.advance(0.1);
+            assert_eq!(a.log, log, "{case}");
+            assert_eq!(a.replay(), replay, "{case}");
+            assert_eq!(a.desync, Some(desync), "{case}");
+        }
+    }
+
+    /// P22: what a stopped driver still takes. A peer that leaves is still
+    /// seen to leave, in the frame of the desync and after it, so the
+    /// screen does not go on naming a peer that is gone; and the first
+    /// report stands, whatever hash arrives later.
+    #[test]
+    fn a_peer_that_leaves_after_a_desync_is_seen_to_leave_and_the_report_stands() {
+        for same_frame in [false, true] {
+            let (mut a, mut end, ran) = settled_against_the_test();
+            end.send(&disagreement(&a, false, ran));
+            if !same_frame {
+                a.advance(0.0);
+                assert!(a.desync.is_some());
+            }
+            end.send(&disagreement(&a, true, ran));
+            end.send(&Message::Bye { sender: TeamId(1) });
+            a.advance(0.0);
+            let desync = a.desync.clone().expect("a desync report");
+            assert_eq!((desync.tick, desync.own), (a.tick, None), "{desync:?}");
+            assert!(a.remote_peers.is_empty(), "in the same frame: {same_frame}");
+            assert!(
+                a.events.iter().any(|e| e.contains("team 1 left")),
+                "{:?}",
+                a.events
+            );
         }
     }
 
