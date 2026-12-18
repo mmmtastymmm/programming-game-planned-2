@@ -561,6 +561,7 @@ on a run that did not run (CLAUDE.md):
 | Gate | What it checks | Where |
 |---|---|---|
 | golden replays | `(map, command log) → hash stream` against a checked-in stream; a changed hash must be explained in the PR | `replay`, T7 |
+| an effect in the state hash | every kind of effect an action in progress may hold, and every field of one, hashes apart from every other: two kinds never share a tag | `sim/tests/effect_hash.rs`, T63 |
 | language fixtures | program → transcript hash, cross-process | `lang`, T14 |
 | the source scan | no floats, no hash-order iteration, no wall clock, in `lang`, `sim`, `net` | `sim/tests/no_floats.rs`, widened to the workspace |
 | the generated lists | every list a doc carries that the code or data knows — the models, the kinds of machine and their attributes, the kinds of plan, the resources, which models have a part in power, water and waste, the starter tree's files, the crates — is what the code writes; every table kept by hand has a row for each item of its list; and a builtin's row names every field of the record it returns | `sim/tests/spec_tables.rs`; for the map's views `render`'s `views.rs`; and for the cost model against the costs in data, `lang`'s `data.rs` (T10) |

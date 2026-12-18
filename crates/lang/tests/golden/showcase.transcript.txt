@@ -47,7 +47,7 @@ tick 23: Yield mode=main spent=207 deficit=7
   call log(300000000000000000000, 14285714285714285714, 2, -33333333333333333333.333333333334, 2, -2, 0.3333, -2, 12.5)
   call log(overflow, 103)
   call log(-94, bot:b2(-94))
-  event Fault(Exception { class: AttributeError, args: [Str("nothing")], file: Some("main.py"), line: 107, tick: 24, user: None })
+  event Fault class=AttributeError args=['nothing'] file='main.py' line=107 tick=24 user=-
 tick 24: Restarted mode=main spent=119 deficit=0 record=AttributeError: nothing@main.py:107 tick 24 v016022a309e36d62
 tick 25: Yield mode=main spent=202 deficit=2 record=AttributeError: nothing@main.py:107 tick 24 v016022a309e36d62
 tick 26: Yield mode=main spent=198 deficit=0 record=AttributeError: nothing@main.py:107 tick 24 v016022a309e36d62
@@ -97,7 +97,7 @@ tick 47: Yield mode=main spent=207 deficit=7 record=AttributeError: nothing@main
   call log(300000000000000000000, 14285714285714285714, 2, -33333333333333333333.333333333334, 2, -2, 0.3333, -2, 12.5)
   call log(overflow, 103)
   call log(-94, bot:b2(-94))
-  event Fault(Exception { class: AttributeError, args: [Str("nothing")], file: Some("main.py"), line: 107, tick: 48, user: None })
+  event Fault class=AttributeError args=['nothing'] file='main.py' line=107 tick=48 user=-
 tick 48: Restarted mode=main spent=119 deficit=0 record=AttributeError: nothing@main.py:107 tick 48 v016022a309e36d62
 tick 49: Yield mode=main spent=202 deficit=2 record=AttributeError: nothing@main.py:107 tick 48 v016022a309e36d62
 tick 50: Yield mode=main spent=198 deficit=0 record=AttributeError: nothing@main.py:107 tick 48 v016022a309e36d62
