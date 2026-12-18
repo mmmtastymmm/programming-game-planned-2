@@ -63,8 +63,10 @@ impl Snapshots {
 /// (Q12, Q38): the peers awaited and how long this driver has waited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stall {
-    /// The tick the driver cannot run yet.
+    /// The lowest tick the driver waits on a set for: the next one, or,
+    /// paused, one of those up to the tick that carries the command.
     pub tick: u64,
+    /// The peers whose set for that tick is missing.
     pub awaited: Vec<TeamId>,
     /// Real seconds waited so far.
     pub waited: f64,
@@ -563,10 +565,14 @@ impl Driver {
 
     /// Take what the peers sent: their sets into the log, their hashes
     /// against this driver's own, their goodbyes out of the awaited set.
+    /// Once a desync is recorded no set is taken, in that frame's batch or
+    /// any later: the match has stopped, and the log is as it stood. A
+    /// hash is still compared and a goodbye still heeded, which change
+    /// neither the log nor the first report.
     fn receive(&mut self) {
         let Some(x) = &mut self.exchange else { return };
         let events = x.poll();
-        for e in events {
+        'batch: for e in events {
             match e {
                 Event::Message(Message::Set {
                     sender,
@@ -574,6 +580,12 @@ impl Driver {
                     commands,
                 }) => {
                     if !self.remote_peers.contains(&sender) {
+                        continue;
+                    }
+                    // A desync stops the match (`docs/06`, The state hash):
+                    // no tick runs after one, so a set that arrives after
+                    // it is applied by nobody and is dropped.
+                    if self.desync.is_some() {
                         continue;
                     }
                     // A sender's set for a tick is taken once, and before
@@ -599,7 +611,9 @@ impl Driver {
                             own: None,
                             report,
                         });
-                        return;
+                        // The rest of the batch is read as what arrives
+                        // after a desync is: a peer leaving is among it.
+                        continue 'batch;
                     }
                     for c in &commands {
                         let checked = match &self.engine {
@@ -620,7 +634,7 @@ impl Driver {
                                 own: None,
                                 report,
                             });
-                            return;
+                            continue 'batch;
                         }
                     }
                     self.log.submit_set(sender, tick, commands);
@@ -763,7 +777,7 @@ impl Driver {
             self.flush_local_sets(target);
             let all_ready = (self.tick.saturating_add(1)..=target).all(|t| self.ready(t));
             if !all_ready {
-                self.stall(dt);
+                self.stall(dt, target);
                 return;
             }
             // A tick that ends the match or finds a desync is the last.
@@ -775,14 +789,14 @@ impl Driver {
             return;
         }
         self.accumulated += dt;
-        let period = 1.0 / self.speed as f64;
+        let mut period = 1.0 / self.speed as f64;
         // A frame far longer than a tick runs a bounded number of ticks, so
         // a stalled window catches up gracefully instead of freezing.
         let mut ran = 0u32;
         while self.accumulated >= period && ran < 64 {
             let next = self.tick.saturating_add(1);
             if !self.ready(next) {
-                self.stall(dt);
+                self.stall(dt, next);
                 return;
             }
             self.run_tick();
@@ -792,6 +806,17 @@ impl Driver {
             if self.ended.is_some() || self.desync.is_some() {
                 break;
             }
+            // The speed is taken afresh for every tick (`docs/06`, The
+            // driver), so the tick a `SetSpeed` lands on is the last the
+            // frame runs at the old speed (P24). A pause ends the frame
+            // there and keeps none of its time: paused, the clock is not
+            // consulted, and every peer stops on that tick whatever its
+            // frames. Another speed paces what is left of the frame.
+            if self.speed == 0 {
+                self.accumulated = 0.0;
+                break;
+            }
+            period = 1.0 / self.speed as f64;
         }
         self.stalled = 0.0;
         self.stall = None;
@@ -857,7 +882,11 @@ impl Driver {
         }
     }
 
-    fn stall(&mut self, dt: f64) {
+    /// Wait a frame on the sets for the ticks through `through`, the last
+    /// tick this frame would have run: the next one, or, paused, the one
+    /// that carries the command. Past the threshold the report names the
+    /// lowest of those ticks a peer's set is missing for, and those peers.
+    fn stall(&mut self, dt: f64, through: u64) {
         self.stalled += dt;
         let threshold = if self.speed == 0 {
             self.stall_report_ticks as f64
@@ -865,18 +894,30 @@ impl Driver {
             self.stall_report_ticks as f64 / self.speed as f64
         };
         if self.stalled >= threshold {
-            let tick = self.tick.saturating_add(1);
+            let next = self.tick.saturating_add(1);
+            let (tick, awaited) = (next..=through)
+                .map(|t| (t, self.log_missing(t)))
+                .find(|(_, awaited)| !awaited.is_empty())
+                .unwrap_or((next, Vec::new()));
             self.stall = Some(Stall {
                 tick,
-                awaited: self.log_missing(tick),
+                awaited,
                 waited: self.stalled,
             });
         }
     }
 
-    /// The peers whose set for `tick` is missing.
+    /// The peers awaited before `tick` can run: those whose set for it is
+    /// missing, and for the first tick those whose opening set (tick 0) is,
+    /// as `ready` has it.
     fn log_missing(&self, tick: u64) -> Vec<TeamId> {
-        self.log.missing_for(tick)
+        let mut missing = self.log.missing_for(tick);
+        if tick == 1 {
+            missing.extend(self.log.missing_for(0));
+            missing.sort();
+            missing.dedup();
+        }
+        missing
     }
 
     /// The match so far as a replay (Q36): the map's bytes, every command
@@ -1063,18 +1104,25 @@ mod tests {
         assert_eq!(agreed, 8, "tick + delay");
         d.advance(1.0);
         assert_eq!(d.speed, 0, "the SetSpeed landed on its tick");
-        assert_eq!(d.tick, 15, "the clock ran the rest of the second");
+        assert_eq!(
+            d.tick, 8,
+            "the frame ran on past the tick the pause landed on"
+        );
         // Paused: nothing runs until a command is in the log, then exactly
         // the ticks up to it.
         d.advance(5.0);
-        assert_eq!(d.tick, 15);
+        assert_eq!(d.tick, 8);
         let agreed = d.submit(CommandKind::SetSpeed(20)).unwrap();
-        assert_eq!(agreed, 18);
+        assert_eq!(agreed, 11);
         d.advance(0.001);
-        assert_eq!(d.tick, 18, "ran up to the command's tick without the clock");
+        assert_eq!(d.tick, 11, "ran up to the command's tick without the clock");
         assert_eq!(d.speed, 20);
+        // The pause kept none of the second it landed in: the first tick
+        // after it is a whole period away.
+        d.advance(0.04);
+        assert_eq!(d.tick, 11, "the time the pause cut short ran later");
         d.advance(0.5);
-        assert_eq!(d.tick, 28);
+        assert_eq!(d.tick, 21);
     }
 
     #[test]
@@ -1115,17 +1163,17 @@ mod tests {
         d.advance(0.5);
         d.submit(CommandKind::SetSpeed(0)).unwrap();
         d.advance(1.0);
-        assert_eq!((d.speed, d.tick), (0, 15));
+        assert_eq!((d.speed, d.tick), (0, 8));
         // Paused: the script's tick-30 entry is in the log, and the driver
         // does not run to it (P6).
         d.advance(5.0);
-        assert_eq!(d.tick, 15, "ran on to a scripted team's command");
+        assert_eq!(d.tick, 8, "ran on to a scripted team's command");
         // A player's command: the driver runs exactly to its tick.
         let agreed = d.submit(CommandKind::SetSpeed(20)).unwrap();
-        assert_eq!(agreed, 18);
+        assert_eq!(agreed, 11);
         d.advance(0.001);
         assert_eq!(
-            d.tick, 18,
+            d.tick, 11,
             "stopped at the player's command, not the script's"
         );
     }
@@ -1189,6 +1237,141 @@ mod tests {
         assert!(d.stall.is_none());
         assert_eq!(d.tick, lands, "the match ended on the resign's tick");
         assert_eq!(d.ended, Some(Some(TeamId(1))), "the Fool stands alone");
+    }
+
+    #[test]
+    fn a_paused_stall_reports_the_lowest_tick_a_set_is_missing_for() {
+        // Paused, A submits: it waits on team 1's set for every tick up to
+        // the command's, and team 1 sends them one at a time.
+        let (mut a, mut end) = paused_against_the_test();
+        let next = a.tick + 1;
+        let agreed = a.submit(CommandKind::SetSpeed(0)).unwrap();
+        assert!(agreed >= next + 2, "a run of fewer than three ticks");
+        assert!(
+            (next + 1..=agreed).all(|t| !a.log.has_set(TeamId(1), t)),
+            "team 1's set for a tick past the next is in hand already"
+        );
+        let mut team_1_sends = |tick: u64| {
+            end.send(&Message::Set {
+                sender: TeamId(1),
+                tick,
+                commands: vec![],
+            });
+        };
+        // The next tick's sets are in hand, team 1's perhaps since before
+        // the pause, and the one after's are not.
+        if !a.log.has_set(TeamId(1), next) {
+            team_1_sends(next);
+        }
+        a.advance(1.0);
+        assert!(a.desync.is_none(), "{:?}", a.desync);
+        assert_eq!(a.tick + 1, next, "A ran without team 1's sets");
+        assert!(a.stall.is_none(), "reported too early");
+        for _ in 0..a.stall_report_ticks {
+            a.advance(1.0);
+        }
+        let stall = a
+            .stall
+            .clone()
+            .expect("a stall report after stall_report_ticks");
+        assert_eq!(stall.tick, next + 1, "not the tick whose set is missing");
+        assert_eq!(stall.awaited, vec![TeamId(1)]);
+        assert_eq!(stall.peers(), "team 1");
+        assert!(
+            stall.waited >= a.stall_report_ticks as f64,
+            "waited {}",
+            stall.waited
+        );
+        // That set arrives, and the report moves on to the next one missing.
+        team_1_sends(next + 1);
+        a.advance(0.1);
+        let stall = a.stall.clone().expect("still stalled");
+        assert_eq!(
+            (stall.tick, stall.awaited),
+            (next + 2, vec![TeamId(1)]),
+            "not the next tick whose set is missing"
+        );
+        assert_eq!(a.tick + 1, next, "A ran without team 1's sets");
+        // The rest arrive: A runs to its command and the report clears.
+        for tick in next + 2..=agreed {
+            team_1_sends(tick);
+        }
+        a.advance(0.1);
+        assert_eq!(a.tick, agreed, "A did not reach its command");
+        assert!(a.stall.is_none());
+    }
+
+    #[test]
+    fn a_running_stall_reports_the_next_tick_whatever_later_set_is_in_hand() {
+        let (mut a, mut end) = against_the_test();
+        for _ in 0..10 {
+            a.advance(0.1);
+            answer(&mut end);
+        }
+        // Team 1 stops answering: A runs what it has the sets for and waits.
+        for _ in 0..3 {
+            a.advance(0.1);
+        }
+        let next = a.tick + 1;
+        assert!(a.stall.is_none(), "reported too early");
+        // A later tick's set in hand changes nothing: running, the driver
+        // waits on the next tick alone.
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: next + 1,
+            commands: vec![],
+        });
+        for _ in 0..30 {
+            a.advance(0.11);
+        }
+        assert_eq!(a.tick + 1, next, "A ran without team 1's set");
+        let stall = a
+            .stall
+            .clone()
+            .expect("a stall report after stall_report_ticks");
+        assert_eq!(stall.tick, next);
+        assert_eq!(stall.awaited, vec![TeamId(1)]);
+        assert!(stall.waited >= 3.0, "waited {}", stall.waited);
+        // The set arrives: both ticks run and the report clears.
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: next,
+            commands: vec![],
+        });
+        a.advance(0.1);
+        assert_eq!(a.tick, next + 1);
+        assert!(a.stall.is_none());
+    }
+
+    #[test]
+    fn a_stall_on_an_opening_set_names_the_first_tick_and_the_peer() {
+        // Tick 0 is never stepped: its sets apply with tick 1's, so tick 1
+        // waits on both. Team 1's set for tick 1 is in hand and its opening
+        // set is not.
+        let (mut a, mut end) = against_the_test();
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: 1,
+            commands: vec![],
+        });
+        for _ in 0..30 {
+            a.advance(0.11);
+        }
+        assert_eq!(a.tick, 0, "a tick ran without team 1's opening set");
+        let stall = a
+            .stall
+            .clone()
+            .expect("a stall report after stall_report_ticks");
+        assert_eq!(stall.tick, 1);
+        assert_eq!(stall.awaited, vec![TeamId(1)]);
+        end.send(&Message::Set {
+            sender: TeamId(1),
+            tick: 0,
+            commands: vec![],
+        });
+        a.advance(0.1);
+        assert_eq!(a.tick, 1);
+        assert!(a.stall.is_none());
     }
 
     fn map_text() -> String {
@@ -1376,6 +1559,291 @@ mod tests {
             }
         }
         assert_one_match(&a, &b);
+    }
+
+    /// P24: the tick a `SetSpeed` lands on is the last its frame runs at
+    /// the old speed, and what is left of the frame goes at the new one.
+    #[test]
+    fn a_change_of_speed_paces_what_is_left_of_its_frame() {
+        // Five ticks in, a `SetSpeed` agreed for tick 8, then one frame
+        // of a little over a second: three tenths of it reach tick 8 at
+        // speed 10, and the 0.72 s left is spent at the new speed.
+        let after = |speed: u64| {
+            let mut d = driver();
+            d.advance(0.5);
+            assert_eq!(d.submit(CommandKind::SetSpeed(speed)).unwrap(), 8);
+            d.advance(1.02);
+            assert_eq!(d.speed, speed);
+            d
+        };
+        let mut d = after(20);
+        assert_eq!(d.tick, 22, "0.72 s at twenty a second is fourteen ticks");
+        d.advance(0.04);
+        assert_eq!(d.tick, 23, "the 0.02 s left over was dropped");
+        let mut d = after(2);
+        assert_eq!(d.tick, 9, "0.72 s at two a second is one tick");
+        d.advance(0.3);
+        assert_eq!(d.tick, 10, "the 0.22 s left over was dropped");
+    }
+
+    /// Every driver in turn takes a frame, `rounds` times over; the frame
+    /// of each is its own length, `dts` taken round and round.
+    fn run(peers: &mut [Driver], dts: &[f64], rounds: usize) {
+        for _ in 0..rounds {
+            for (d, dt) in peers.iter_mut().zip(dts.iter().cycle()) {
+                d.advance(*dt);
+            }
+        }
+    }
+
+    /// Every driver holds the one match the first does.
+    fn assert_all_one_match(peers: &[Driver]) {
+        for d in peers {
+            assert_one_match(&peers[0], d);
+        }
+    }
+
+    /// P24: running, the peer at `submitter` pauses the match, and every
+    /// peer stops on the agreed tick, whatever the length of its frames —
+    /// `dts`, a peer each — having sent no set past it.
+    fn peers_pause_on_the_agreed_tick(peers: &mut [Driver], dts: &[f64], submitter: usize) {
+        run(peers, dts, 12);
+        let agreed = peers[submitter].submit(CommandKind::SetSpeed(0)).unwrap();
+        run(peers, dts, 40);
+        for d in peers.iter() {
+            assert_eq!(
+                (d.speed, d.tick),
+                (0, agreed),
+                "team {}, frames of {dts:?}, did not stop on the tick the pause landed on",
+                d.player.0
+            );
+        }
+        for d in peers.iter() {
+            assert_eq!(
+                d.sent_through,
+                Some(agreed),
+                "team {}, frames of {dts:?}, sent a set past the pause",
+                d.player.0
+            );
+        }
+        assert_all_one_match(peers);
+    }
+
+    #[test]
+    fn two_peers_whose_frames_differ_pause_on_one_tick() {
+        // Frames of several ticks each, so the pause lands inside one: the
+        // peer whose frame ran on past it stopped a tick after the other
+        // (I28).
+        for dts in [[0.25, 0.35], [0.35, 0.25], [0.3, 0.2]] {
+            for submitter in 0..2 {
+                let (a, b) = peers();
+                peers_pause_on_the_agreed_tick(&mut [a, b], &dts, submitter);
+            }
+        }
+    }
+
+    #[test]
+    fn a_peer_with_time_left_in_the_frame_it_pauses_in_sends_no_set_past_the_pause() {
+        // One peer's frames are a tick or less and the other's are longer:
+        // the second waits on the first with time in hand, and once
+        // stopped on the pause's tick with the first, having sent its set
+        // for the tick after.
+        for dts in [[0.1, 0.25], [0.25, 0.1], [0.04, 0.35], [1.0, 0.07]] {
+            for submitter in 0..2 {
+                let (a, b) = peers();
+                peers_pause_on_the_agreed_tick(&mut [a, b], &dts, submitter);
+            }
+        }
+    }
+
+    /// Three teams in a row, each with a deposit to its north: 9 by 5,
+    /// origin at the centre, so x in -4..=4 and y in -2..=2. The map the
+    /// repo ships has two teams.
+    const THREE: &str = r#"
+name = "three"
+speed = 10
+width = 9
+height = 5
+ground_water = 20
+terrain = """
+.........
+.o..o..o.
+.........
+.........
+.........
+"""
+heights = """
+444444444
+444444444
+444444444
+444444444
+444444444
+"""
+[deposit_default]
+cap = 50
+regrowth = 1
+amount = 50
+[[team]]
+start = [-3, -1]
+[[team]]
+start = [0, -1]
+[[team]]
+start = [3, -1]
+"#;
+
+    /// Three peers over a mesh, the player of each one of `THREE`'s teams.
+    fn three_peers() -> [Driver; 3] {
+        let ends =
+            net::exchange::Loopback::mesh([(TeamId(0), &[]), (TeamId(1), &[]), (TeamId(2), &[])]);
+        ends.map(|end| {
+            let me = end.me();
+            Driver::with_exchange(THREE, &[], me, opening(), Box::new(end)).unwrap()
+        })
+    }
+
+    #[test]
+    fn three_peers_whose_frames_differ_pause_on_one_tick() {
+        for submitter in 0..3 {
+            let mut peers = three_peers();
+            assert_eq!(
+                peers[0].remote_peers,
+                BTreeSet::from([TeamId(1), TeamId(2)])
+            );
+            peers_pause_on_the_agreed_tick(&mut peers, &[0.25, 0.35, 0.3], submitter);
+        }
+    }
+
+    /// Paused on one tick, the peer at `submitter` submits: every driver
+    /// runs exactly to the agreed tick (Q32) and holds one match there,
+    /// and its `SetSpeed` above zero resumes them all (P15).
+    fn the_paused_reach_the_command_of(peers: &mut [Driver], submitter: usize) {
+        let at = peers[0].tick;
+        let delay = peers[0].delay;
+        // A driver compares one hash a tick from each of the others.
+        let others = peers.len() as u64 - 1;
+        let compared: Vec<u64> = peers.iter().map(|d| d.hashes_compared).collect();
+        for d in peers.iter() {
+            assert_eq!((d.speed, d.tick), (0, at), "team {}", d.player.0);
+        }
+        let agreed = peers[submitter].submit(CommandKind::SetSpeed(0)).unwrap();
+        assert_eq!(agreed, at + delay, "tick + delay");
+        run(peers, &[0.1], 10);
+        for (d, compared) in peers.iter().zip(compared) {
+            assert_eq!(
+                d.tick, agreed,
+                "team {} did not run exactly to the command's tick",
+                d.player.0
+            );
+            assert_eq!(d.speed, 0);
+            assert_eq!(
+                d.hashes_compared,
+                compared + delay * others,
+                "team {} did not compare every peer's hash for the ticks it ran",
+                d.player.0
+            );
+        }
+        assert_all_one_match(peers);
+        // The command that ends a pause arrives the same way.
+        let agreed = peers[submitter].submit(CommandKind::SetSpeed(10)).unwrap();
+        run(peers, &[0.1], 20);
+        for d in peers.iter() {
+            assert_eq!(d.speed, 10, "team {} did not resume", d.player.0);
+            assert!(d.tick > agreed + 5, "team {}: {}", d.player.0, d.tick);
+            assert!(d.desync.is_none() && d.stall.is_none());
+        }
+    }
+
+    /// I29: three peers paused on one tick by a `SetSpeed(0)` of the
+    /// last's, then the one at `submitter` submits.
+    fn three_paused_peers_reach_the_command_of(submitter: usize) {
+        let mut peers = three_peers();
+        run(&mut peers, &[0.1], 30);
+        peers[2].submit(CommandKind::SetSpeed(0)).unwrap();
+        run(&mut peers, &[0.1], 40);
+        the_paused_reach_the_command_of(&mut peers, submitter);
+    }
+
+    #[test]
+    fn three_paused_peers_reach_the_command_the_first_submits() {
+        three_paused_peers_reach_the_command_of(0);
+    }
+
+    #[test]
+    fn three_paused_peers_reach_the_command_the_second_submits() {
+        three_paused_peers_reach_the_command_of(1);
+    }
+
+    #[test]
+    fn three_paused_peers_reach_the_command_the_third_submits() {
+        three_paused_peers_reach_the_command_of(2);
+    }
+
+    /// I29: a host with a scripted team beside it, and a joiner, paused;
+    /// the one at `submitter` submits. The host is team 0 of `THREE`, the
+    /// script team 1 and the joiner team 2. The script has an entry on a
+    /// tick between the pause and the command, which the host, who loaded
+    /// the script, does not run to, and the joiner, who is sent it as any
+    /// peer's set, does: they meet on the command's tick all the same.
+    fn a_paused_host_with_a_script_and_a_joiner_reach_the_command_of(submitter: usize) {
+        let delay = Data::load().unwrap().net.delay;
+        // Paused by a command sent before the first tick, the match stops
+        // on tick `delay`, and a command sent then is for twice that.
+        let late = delay + 1;
+        assert!(
+            late < delay * 2,
+            "no tick between the pause and the command"
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "pg2-host-script-{submitter}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mark = |tick: u64, x: i32, y: i32| {
+            format!(
+                "[[command]]\ntick = {tick}\nkind = \"Mark\"\nat = [{x}, {y}]\nplan = \"building\"\nvalue = \"depot\"\n"
+            )
+        };
+        let script = format!("name = \"late\"\n{}{}", mark(0, 1, 0), mark(late, 1, 1));
+        std::fs::write(dir.join("script.toml"), script).unwrap();
+        let [host_end, joiner_end] =
+            net::exchange::Loopback::mesh([(TeamId(0), &[TeamId(1)]), (TeamId(2), &[])]);
+        let host = Driver::with_exchange(THREE, &[&dir], TeamId(0), opening(), Box::new(host_end))
+            .unwrap();
+        let joiner =
+            Driver::with_exchange(THREE, &[], TeamId(2), opening(), Box::new(joiner_end)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(host.remote_peers, BTreeSet::from([TeamId(2)]));
+        assert_eq!(joiner.remote_peers, BTreeSet::from([TeamId(0), TeamId(1)]));
+        let mut peers = [host, joiner];
+        let scripted = |d: &Driver| {
+            d.log
+                .commands()
+                .any(|c| c.tick == late && c.sender == TeamId(1))
+        };
+        assert_eq!(peers[1].submit(CommandKind::SetSpeed(0)).unwrap(), delay);
+        run(&mut peers, &[0.1], 20);
+        // Paused, neither runs to the script's entry: the host knows it for
+        // a script's, and the joiner has not been sent it.
+        for d in &peers {
+            assert_eq!((d.speed, d.tick), (0, delay), "team {}", d.player.0);
+        }
+        assert!(scripted(&peers[0]) && !scripted(&peers[1]));
+        the_paused_reach_the_command_of(&mut peers, submitter);
+        assert!(
+            scripted(&peers[1]),
+            "the joiner never took the script's entry"
+        );
+    }
+
+    #[test]
+    fn a_paused_host_with_a_script_and_a_joiner_reach_the_command_the_host_submits() {
+        a_paused_host_with_a_script_and_a_joiner_reach_the_command_of(0);
+    }
+
+    #[test]
+    fn a_paused_host_with_a_script_and_a_joiner_reach_the_command_the_joiner_submits() {
+        a_paused_host_with_a_script_and_a_joiner_reach_the_command_of(1);
     }
 
     /// A driver against a hand-driven end: the test plays team 1.
@@ -1693,6 +2161,111 @@ mod tests {
         }
     }
 
+    /// A driver some ticks into a match with the test, every set it was
+    /// answered with taken, and its hash for a tick it has run.
+    fn settled_against_the_test() -> (Driver, net::exchange::Loopback, (u64, u64)) {
+        let (mut a, mut end) = against_the_test();
+        let mut hashes = Vec::new();
+        for _ in 0..5 {
+            a.advance(0.1);
+            hashes.extend(answer(&mut end));
+        }
+        a.advance(0.0);
+        assert!(a.tick >= 3 && a.desync.is_none(), "{:?}", a.desync);
+        let ran = *hashes.first().expect("A's hash for a tick");
+        (a, end, ran)
+    }
+
+    /// What team 1 says that A takes for a desync: over a hash, a tick A
+    /// ran hashed differently; otherwise a set for a tick A has run.
+    fn disagreement(a: &Driver, over_a_hash: bool, ran: (u64, u64)) -> Message {
+        if over_a_hash {
+            Message::Hash {
+                sender: TeamId(1),
+                tick: ran.0,
+                hash: ran.1 ^ 1,
+            }
+        } else {
+            Message::Set {
+                sender: TeamId(1),
+                tick: a.tick,
+                commands: vec![],
+            }
+        }
+    }
+
+    /// P22: a desync stops the match, so a set that arrives after one is
+    /// applied by nobody. It is dropped — whichever way the desync was
+    /// found, and whether the set is behind it in one frame's batch or
+    /// comes in a later frame — and the log and the replay saved from it
+    /// are as they stood at the desync.
+    #[test]
+    fn a_set_sent_after_a_desync_leaves_the_log_and_the_replay_as_they_stood() {
+        for (over_a_hash, same_frame) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let case = format!("over a hash: {over_a_hash}, in the same frame: {same_frame}");
+            let (mut a, mut end, ran) = settled_against_the_test();
+            // A tick A has not run and holds no set of team 1's for.
+            let ahead = a.tick + 5;
+            assert!(!a.log.has_set(TeamId(1), ahead), "{case}");
+            let log = a.log.clone();
+            let commands = a.replay().commands;
+
+            end.send(&disagreement(&a, over_a_hash, ran));
+            let at_the_desync = (!same_frame).then(|| {
+                a.advance(0.0);
+                assert!(a.desync.is_some(), "{case}");
+                a.replay()
+            });
+            end.send(&Message::Set {
+                sender: TeamId(1),
+                tick: ahead,
+                commands: vec![Command::new(ahead, TeamId(1), 0, CommandKind::SetSpeed(2))],
+            });
+            a.advance(0.0);
+            let desync = a.desync.clone().expect("a desync report");
+            assert_eq!(a.log, log, "{case}");
+            assert_eq!(a.replay().commands, commands, "{case}");
+            if let Some(replay) = at_the_desync {
+                assert_eq!(a.replay(), replay, "{case}");
+            }
+            // And the frames after change nothing more.
+            let replay = a.replay();
+            a.advance(0.1);
+            assert_eq!(a.log, log, "{case}");
+            assert_eq!(a.replay(), replay, "{case}");
+            assert_eq!(a.desync, Some(desync), "{case}");
+        }
+    }
+
+    /// P22: what a stopped driver still takes. A peer that leaves is still
+    /// seen to leave, in the frame of the desync and after it, so the
+    /// screen does not go on naming a peer that is gone; and the first
+    /// report stands, whatever hash arrives later.
+    #[test]
+    fn a_peer_that_leaves_after_a_desync_is_seen_to_leave_and_the_report_stands() {
+        for same_frame in [false, true] {
+            let (mut a, mut end, ran) = settled_against_the_test();
+            end.send(&disagreement(&a, false, ran));
+            if !same_frame {
+                a.advance(0.0);
+                assert!(a.desync.is_some());
+            }
+            end.send(&disagreement(&a, true, ran));
+            end.send(&Message::Bye { sender: TeamId(1) });
+            a.advance(0.0);
+            let desync = a.desync.clone().expect("a desync report");
+            assert_eq!((desync.tick, desync.own), (a.tick, None), "{desync:?}");
+            assert!(a.remote_peers.is_empty(), "in the same frame: {same_frame}");
+            assert!(
+                a.events.iter().any(|e| e.contains("team 1 left")),
+                "{:?}",
+                a.events
+            );
+        }
+    }
+
     #[test]
     fn a_map_with_no_team_for_a_peer_cannot_be_hosted() {
         let map = map_text();
@@ -1772,7 +2345,10 @@ mod tests {
         d.advance(1.0);
         assert_eq!(d.speed, 0, "the match paused");
         d.submit(CommandKind::SetSpeed(10)).unwrap();
+        // Paused, the frame runs to the command without the clock and
+        // spends none of its time; the next runs on at the speed resumed.
         d.advance(2.0);
+        d.advance(1.0);
         assert!(d.tick > 40, "{}", d.tick);
         let replay = d.replay();
         assert_eq!(replay.team, Some(d.player), "the saver's team is in it");
