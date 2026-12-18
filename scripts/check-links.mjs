@@ -3,8 +3,8 @@
 // The incidents cited below happened THERE. They are kept because they are the
 // evidence that justifies the check — not because they happened in this repo.
 // Resolve every relative markdown link in a docs tree and report the ones that
-// point at a file that does not exist. No deps — plain Node, unlike the mermaid
-// check.
+// point at a file that does not exist, or at a `#fragment` that names no heading
+// of the file. No deps — plain Node, unlike the mermaid check.
 //
 //   node scripts/check-links.mjs .           # the REPO root, not docs/
 //
@@ -22,17 +22,36 @@
 // citation paragraphs below are about. This corpus writes inline links
 // exclusively, so refusing costs nothing and keeps the count honest.
 //
-// SCOPE — what this does NOT check, so nobody reads more into a green run:
-//   * `#fragment` anchors. The file half of `page.md#section` is checked; the
-//     fragment is not. A first version validated them against a hand-rolled
-//     GitHub slugger, which was wrong (GitHub maps each space to its own
-//     hyphen; that version collapsed runs, so every heading containing an em
-//     dash or `&` — most of this corpus — got the wrong slug). It had also
-//     never once executed, because the corpus contains zero anchored links.
-//     Rather than ship a subtly-wrong validator for a case nobody uses, the
-//     run reports how many fragments it skipped; if that number stops being
-//     zero, write the slugger properly against GitHub's actual rule
-//     (`downcase.gsub(/[^\p{Word}\- ]/u,'').tr(' ','-')`) with a fixture.
+// FRAGMENTS. `page.md#section`, and `#section` alone within a file, are resolved
+// to a heading of the file named, by the anchor a renderer gives that heading
+// (lib/markdown.mjs owns both "what is a heading" and the slug). The pointers
+// that replaced the hand-kept lists are fragments — `machine.md#models`,
+// `senses.md#kinds-of-plan` — so renaming a heading breaks every pointer to it,
+// and for as long as this file only COUNTED the fragments it had not followed
+// (fifty of them by the end) nothing said so (I32).
+//
+// The first version of this file did validate them, against a hand-rolled
+// slugger that collapsed runs of hyphens. GitHub maps each space to its own
+// hyphen, so every heading with an em dash or an `&` in it got the wrong slug;
+// it had also never once executed, because the corpus then held no anchored
+// link. It was removed rather than shipped wrong. What is here now is GitHub's
+// rule as written, and the corpus's own fragments — written by hand against a
+// renderer — are the fixture: every one of them has to resolve.
+//
+// SCOPE — what a fragment check does NOT cover, so nobody reads more into a
+// green run:
+//   * A fragment on a target that is not markdown (`rng.rs#L12`, a directory).
+//     There is no heading to resolve it to. These are COUNTED, by kind, on the
+//     success line — the count is zero today, and it is printed at zero.
+//   * A heading whose text carries inline markup beyond code spans and
+//     `*emphasis*` — a link, an entity, inline HTML, `_emphasis_`. Its anchor
+//     depends on rendering this repo has no parser for, so a pointer that lands
+//     on one is REFUSED, not waved through and not counted as resolved. No
+//     heading in the corpus is written that way.
+//   * Anchors that are not headings (`<a id="…">`), setext headings, and a
+//     fragment that differs from the anchor only in case: all reported as
+//     naming no heading. Nothing here writes any of them.
+//
 // It also validates `[path:NN](path)` line citations, which are this
 // corpus's real rot class: the link half resolves whatever the number says, so a
 // deletion higher up the target file moves every citation below it silently.
@@ -68,7 +87,7 @@
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { markdownFiles } from "./lib/md-files.mjs";
-import { stripCode } from "./lib/markdown.mjs";
+import { headings, stripCode } from "./lib/markdown.mjs";
 
 const root = process.argv[2] ?? ".";
 if (!existsSync(root)) {
@@ -85,6 +104,21 @@ function linesOf(file) {
     linesCache.set(file, l);
   }
   return linesCache.get(file);
+}
+
+// The anchors of a markdown file, read once: slug → the heading that owns it,
+// and the headings whose slug is only a guess (see `exact` in lib/markdown.mjs).
+// The lib strips code before it looks, so a heading quoted inside a fenced
+// example owns no anchor here — it has none on the rendered page.
+const anchorsCache = new Map();
+function anchorsOf(file) {
+  if (!anchorsCache.has(file)) {
+    const all = headings(readFileSync(file, "utf8"));
+    const bySlug = new Map();
+    for (const h of all) if (!bySlug.has(h.slug)) bySlug.set(h.slug, h);
+    anchorsCache.set(file, { bySlug, guessed: all.filter((h) => !h.exact) });
+  }
+  return anchorsCache.get(file);
 }
 
 // [text](target) — skip images, and skip anything with a scheme or a leading
@@ -130,7 +164,9 @@ if (markdownFiles(root).length === 0) {
 
 const problems = [];
 let checked = 0;
-let skippedFragments = 0;
+let fragments = 0; // resolved to a heading
+let ownFileFragments = 0; // …of which `#section` alone, within the file it is written in
+let foreignFragments = 0; // on a target that is not markdown: nothing to resolve to
 let citations = 0;
 let bareCitations = 0;
 
@@ -172,6 +208,59 @@ function checkCitation(file, i, dest, raw, shown) {
   } else if (lines[n - 1].trim() === "") {
     problems.push(`${file}:${i + 1}  citation lands on a blank line  ${shown}`);
   }
+}
+
+// One `#fragment`, against the markdown file it names — `dest` is the file the
+// link is written in when the link is `#section` alone, and `ownFile` says so.
+//
+// The fragment is compared AS A RENDERER WOULD: percent-decoded, and otherwise
+// exactly. Anchors are lowercase, so `#Models` names nothing; the message says
+// so when that is the only thing wrong, because it is the likeliest slip.
+//
+// The target is shown relative to the ROOT being checked, so the message reads
+// the same whether that root is the repository or a copy of it somewhere else —
+// the pre-commit hook's extracted index, check-checks' fixture.
+function checkFragment(file, i, dest, raw, target, ownFile = false) {
+  const shown = `${target} → ${relative(root, dest)}`;
+  let wanted;
+  try {
+    wanted = decodeURIComponent(raw);
+  } catch {
+    problems.push(`${file}:${i + 1}  fragment is not valid percent-encoding  ${shown}`);
+    return;
+  }
+  const { bySlug, guessed } = anchorsOf(dest);
+  const heading = bySlug.get(wanted);
+  if (!heading) {
+    const lower = bySlug.get(wanted.toLowerCase());
+    // A pointer written correctly against a renderer, at a heading this file
+    // cannot slug, arrives HERE — the guess and the real anchor differ — so the
+    // reader is told that is a possibility rather than sent to fix a link that
+    // may not be broken.
+    const hint = lower
+      ? `  (anchors are lowercase: #${lower.slug} is line ${lower.line})`
+      : guessed.length
+        ? `  (or it names one this check cannot vouch for: line ` +
+          `${guessed.map((h) => h.line).join(", ")} there carries a link, an entity, HTML ` +
+          `or _emphasis_, and only code spans and *emphasis* are slugged here)`
+        : "";
+    problems.push(`${file}:${i + 1}  fragment names no heading  ${shown}${hint}`);
+    return;
+  }
+  // The slug matched, but it is the plain rule's guess at a heading whose real
+  // anchor depends on rendering inline markup. Passing it would be vouching for
+  // a pointer nobody checked; counting it as skipped would let the unchecked
+  // count grow in silence. Refused, the way the link shapes above are.
+  if (!heading.exact) {
+    problems.push(
+      `${file}:${i + 1}  fragment lands on a heading whose anchor this check cannot vouch for  ` +
+        `${shown}  (line ${heading.line} there carries a link, an entity, HTML or _emphasis_, ` +
+        `and only code spans and *emphasis* are slugged here)`,
+    );
+    return;
+  }
+  fragments++;
+  if (ownFile) ownFileFragments++;
 }
 
 for (const file of markdownFiles(root).sort()) {
@@ -246,11 +335,20 @@ for (const file of markdownFiles(root).sort()) {
           const [, label, target] = ev.link;
           if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/")) continue;
 
-          const [pathPart, fragment] = target.split("#");
-          if (fragment !== undefined) skippedFragments++;
+          // Everything after the FIRST `#` is the fragment. `split("#")` kept
+          // only the piece before a second one, which would have resolved
+          // `#models#junk` as `#models`.
+          const hash = target.indexOf("#");
+          const pathPart = hash === -1 ? target : target.slice(0, hash);
+          const fragment = hash === -1 ? undefined : target.slice(hash + 1);
 
-          // A bare `#section` link has no file half to resolve.
-          if (pathPart === "") continue;
+          // A bare `#section` link has no file half to resolve: the file is the
+          // one it is written in. It names no file to a reader either, so it
+          // neither counts as a relative link nor rebinds a following `:NN`.
+          if (pathPart === "") {
+            checkFragment(file, i, resolve(file), fragment, target, true);
+            continue;
+          }
 
           checked++;
           const dest = resolve(dirname(file), pathPart);
@@ -277,9 +375,19 @@ for (const file of markdownFiles(root).sort()) {
           // silently checked against a file the writer did not name.
           if (!statSync(dest).isFile()) {
             bound = null;
+            if (fragment !== undefined) foreignFragments++;
             continue;
           }
           bound = { dest, shown: pathPart };
+
+          // The fragment, beside the citation scan below rather than instead of
+          // it: `[PROBLEMS.md:12](PROBLEMS.md#open)` carries both, and neither
+          // may decide whether the other is looked at. Only markdown has
+          // headings; anything else is counted, by that name, on the tick.
+          if (fragment !== undefined) {
+            if (dest.endsWith(".md")) checkFragment(file, i, dest, fragment, target);
+            else foreignFragments++;
+          }
 
           // `[path.md:NN](path.md)` — the number lives in the label, so nothing
           // else notices when it drifts off the end or onto a blank line.
@@ -361,14 +469,24 @@ if (problems.length) {
   process.exit(1);
 }
 
-// The fragment count prints even at zero: the SCOPE note above tells a reader to
-// watch it ("if that number stops being zero, write the slugger properly"), and
-// suppressing it made a broken counter and an unanchored corpus produce the same
-// success line.
+// Both fragment counts print even at zero. The resolved one, because a scanner
+// that stopped seeing fragments and a corpus that has none would otherwise print
+// the same line — check-checks.mjs reads this number off the baseline run and
+// fails at zero. The unchecked one, with the one kind it can hold named, because
+// "N not checked" with no kind was this line for as long as nothing was checked
+// at all.
 console.log(
-  `✓ ${checked} relative links resolve, ${citations} line citations in range ` +
-    `(${bareCitations} of them bare \`:NN\`), ${skippedFragments} #fragment(s) not checked`,
+  `✓ ${checked} relative links resolve, ${fragments} #fragments name a heading ` +
+    `(${ownFileFragments} of them within their own file), ${citations} line citations in range ` +
+    `(${bareCitations} of them bare \`:NN\`), ${foreignFragments} #fragment(s) into ` +
+    `non-markdown targets not checked`,
 );
+if (fragments === 0) {
+  console.log(
+    "  note: no #fragment in the corpus resolved, so nothing exercised the heading resolver " +
+      "this run — a green tick here says nothing about that half of the file",
+  );
+}
 
 // And the other direction of the same worry, said out loud rather than left to a
 // zero nobody reads. Citation resolution is the largest thing in this file and

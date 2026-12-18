@@ -173,6 +173,85 @@ export function stripCode(text) {
 }
 
 /**
+ * The anchor GitHub gives a heading: its text lowercased, every character that
+ * is not a word character, a hyphen or a space dropped, each space made a
+ * hyphen. GitHub's own line is
+ * `downcase.gsub(/[^\p{Word}\- ]/u, '').tr(' ', '-')`, and `\p{Word}` there is
+ * alphabetic, mark, decimal digit or connector punctuation — so `é` and `_`
+ * stay, and `—`, a backtick, `(`, `,`, `?` and a superscript `¹²` go.
+ *
+ * NOTHING IS COLLAPSED, and that is the whole difficulty. `Q3 — Lockstep` drops
+ * the dash and keeps both the spaces that stood round it, so the slug is
+ * `q3--lockstep` with two hyphens. check-links' first slugger collapsed runs,
+ * which is wrong for every heading with an em dash or an `&` in it — most of
+ * the history directory — and nothing ran it, so nothing said so.
+ */
+export function headingSlug(text) {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\- ]/gu, "")
+    .replace(/ /g, "-");
+}
+
+// Inline markup whose RENDERED text differs from its source in a way the slug
+// keeps: a link or image (the destination is not text), an entity (`&amp;` is
+// one `&`), inline HTML, a backslash escape, and `_emphasis_`, whose underscores
+// a renderer removes and the slug rule would keep. Looked for outside code
+// spans, where all of these are literal. `*emphasis*`, `**bold**` and the
+// backticks of a code span need no entry: the slug rule drops those characters
+// whether a renderer consumed them or not, which is why the plain rule above is
+// exact for every heading this corpus has written so far. An underscore between
+// two word characters — `state_hash` — is not emphasis to CommonMark either.
+const UNRENDERED =
+  /\\|\]\(|\]\[|<[A-Za-z/!]|&#?\w+;|(?<![\p{L}\p{N}_])_|_(?![\p{L}\p{N}_])/u;
+
+/**
+ * Every heading of a file — `{ line, level, text, slug, exact }` each — with
+ * the anchor a renderer gives it.
+ *
+ * It takes the TEXT and strips code itself, by the same rule every other check
+ * uses, so no caller can hand it lines that still hold a fenced example: this
+ * corpus quotes its own formats constantly, and `## Outcome` inside a fence is
+ * not a heading and has no anchor to point at.
+ *
+ * A heading is what check-structure calls one: one to six `#` at column 0, a
+ * space, text. A closing run of `#` is not part of the text. A setext heading
+ * (text underlined with `===`) and one indented a space or three are NOT found;
+ * the corpus has neither, and a pointer at one is reported as naming no
+ * heading, which is the loud direction.
+ *
+ * A repeated slug is numbered the way GitHub numbers it — the second `-1`, the
+ * third `-2` — by a count kept per slug, so the order of the headings is part
+ * of the anchor.
+ *
+ * `exact` is false for a heading carrying inline markup this file does not
+ * render (see UNRENDERED). Its slug is then the plain rule's best guess, and a
+ * caller that resolves a pointer against it must say so rather than vouch for
+ * it: rendering inline markdown properly is a parser this repo does not have.
+ */
+export function headings(text) {
+  const seen = new Map();
+  const found = [];
+  stripCode(text).forEach((line, i) => {
+    const m = /^(#{1,6})\s+(.*\S)\s*$/.exec(line);
+    if (!m) return;
+    const title = m[2].replace(/\s+#+$/, "");
+    const base = headingSlug(title);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    found.push({
+      line: i + 1,
+      level: m[1].length,
+      text: title,
+      slug: n === 0 ? base : `${base}-${n}`,
+      exact: !UNRENDERED.test(title.replace(/`[^`]*`/g, " ")),
+    });
+  });
+  return found;
+}
+
+/**
  * Cells of a markdown table row, with the leading/trailing empties dropped.
  *
  * ESCAPED pipes are honoured; pipes inside code spans are NOT. That asymmetry

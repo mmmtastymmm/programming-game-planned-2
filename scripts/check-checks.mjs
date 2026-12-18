@@ -251,6 +251,29 @@ const problems = (() => {
   return { open, closed, next, ids, file, headline };
 })();
 const OPEN_T_FILE = `task-completed-${String(OPEN_T).padStart(4, "0")}.md`;
+
+// How many `#fragment`s the link check resolves to a heading in the tree under
+// test, read off its own success line. Two things hang on it. The baseline
+// block below fails when it is zero: the pointers to the generated lists ARE
+// fragments, so a tree where none resolved is a scanner that stopped seeing
+// them, printing a tick. And the legal-input cases pin the count they expect
+// as an offset from it — "one more than the corpus" — because the corpus's own
+// number moves with every pointer anyone writes, and a case hard-coded to
+// today's would go red on a correct commit.
+//
+// `null` when the links check rejects the tree or prints no such count; the
+// baseline block reports that, and the offset cases then fail beside it rather
+// than passing against a number that was never read.
+const FRAGMENTS_TICK = /(\d+) #fragments name a heading/;
+const BASE_FRAGMENTS = (() => {
+  const { code, out } = CHECKS.links(resolve(repo));
+  const m = code === 0 ? FRAGMENTS_TICK.exec(out) : null;
+  return m ? Number(m[1]) : null;
+})();
+const fragmentsTick = (more) =>
+  BASE_FRAGMENTS === null
+    ? "(the corpus's own fragment count could not be read)"
+    : `${BASE_FRAGMENTS + more} #fragments name a heading`;
 const NEXT_I_FILE = `inbox-triaged-${String(NEXT_I).padStart(4, "0")}.md`;
 
 const MUTATIONS = [
@@ -1226,6 +1249,130 @@ const MUTATIONS = [
     mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
       "\nSee [PROBLEMS.md](PROBLEMS.md), and its heading at :1.\n") },
 
+  // ── links: a `#fragment` names a heading ──────────────────────────────────
+  // The pointers that replaced the hand-kept lists are fragments, and for as
+  // long as check-links only counted the fragments it had not followed, renaming
+  // `### Models` broke every pointer to the models list behind a green tick
+  // (I32). Each message is pinned whole — the fragment as written AND the file
+  // it was looked for in — because "fragment names no heading" alone would be
+  // satisfied by any other pointer the mutation happened to break.
+  //
+  // The seeds name things that stay: the models list's heading, the registers'
+  // `## Open`, `# Tasks`. Not an entry, and not the last row of anything.
+  { name: "a heading renamed under the pointers to a generated list", check: "links",
+    expect: "fragment names no heading  machine.md#models → docs/02-machines/machine.md",
+    // The defect the task exists for. Three files in docs/02-machines/ point
+    // here by this spelling, so the case survives any one of them being
+    // reworded; `edit` throws if the heading itself is ever renamed for real.
+    mutate: (d) => edit(join(d, "docs/02-machines/machine.md"), /^### Models$/m, "### The models") },
+  { name: "the same rename breaks the file's own `#models` pointers", check: "links",
+    expect: "fragment names no heading  #models → docs/02-machines/machine.md",
+    // The same-file half of the rename: `[the list](#models)` names no file, so
+    // the scan used to `continue` before looking at it at all.
+    mutate: (d) => edit(join(d, "docs/02-machines/machine.md"), /^### Models$/m, "### The models") },
+  { name: "a fragment that never named a heading", check: "links",
+    expect: "fragment names no heading  02-machines/machine.md#modles → docs/02-machines/machine.md",
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\nSee [the models](02-machines/machine.md#modles).\n") },
+  { name: "a same-file `#fragment` that names no heading", check: "links",
+    expect: "fragment names no heading  #opne → docs/INBOX.md",
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"), "\nSee [the open entries](#opne).\n") },
+  { name: "a heading that exists only inside a fenced example, pointed at", check: "links",
+    expect: "fragment names no heading  INBOX.md#quoted-format → docs/INBOX.md",
+    // This corpus quotes its own formats constantly. A fenced `## Quoted format`
+    // has no anchor on the rendered page, and a heading scan that did not strip
+    // code would resolve this pointer and pass — the inverse case below is the
+    // same heading outside the fence, which must resolve.
+    mutate: (d) => {
+      appendFileSync(join(d, "docs/INBOX.md"), "\n```markdown\n## Quoted format\n```\n");
+      appendFileSync(join(d, "docs/TASKS.md"), "\nSee [the format](INBOX.md#quoted-format).\n");
+    } },
+  { name: "the same heading outside the fence is one a pointer may name",
+    check: "links", expect: fragmentsTick(1), skipIfClean: true,
+    mutate: (d) => {
+      appendFileSync(join(d, "docs/INBOX.md"), "\n## Quoted format\n");
+      appendFileSync(join(d, "docs/TASKS.md"), "\nSee [the format](INBOX.md#quoted-format).\n");
+    } },
+  { name: "a broken pointer quoted in code is not a pointer",
+    check: "links", expect: fragmentsTick(0), skipIfClean: true,
+    // The other direction, in both spellings: a doc explaining a broken pointer
+    // must not fail for quoting it, and must not be counted as resolving one.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\nA pointer like `[the list](#no-such-list)` is reported.\n\n" +
+        "```markdown\nSee [the list](02-machines/machine.md#no-such-list).\n```\n") },
+  { name: "a fragment with the hyphens of an em dash collapsed", check: "links",
+    expect: "fragment names no heading  #seeded-heading → docs/INBOX.md",
+    // The slug the first version of check-links computed, and the reason it was
+    // removed: dropping the dash leaves BOTH spaces, and each is its own hyphen.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\n## Seeded — heading\n\nSee [it](#seeded-heading).\n") },
+  { name: "a dash, a code span, a comma, parentheses and an accent slug as a renderer slugs them",
+    check: "links", expect: fragmentsTick(3), skipIfClean: true,
+    // Each fragment as GitHub writes it: the dash and the `&` leave their spaces
+    // behind as doubled hyphens, backticks and punctuation go, `_` and `é` stay.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\n## Seeded — heading\n\n## `seed_one` (détail), in full & more\n\n" +
+        "See [one](#seeded--heading), [two](#seed_one-détail-in-full--more) and, " +
+        "percent-encoded, [three](#seed_one-d%C3%A9tail-in-full--more).\n") },
+  { name: "a second heading with the same slug is numbered -1",
+    check: "links", expect: fragmentsTick(2), skipIfClean: true,
+    // `Seeded twice` and `Seeded twice!` are different headings to
+    // check-structure and the same slug to a renderer, which numbers the second.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\n## Seeded twice\n\n## Seeded twice!\n\nSee [a](#seeded-twice) and [b](#seeded-twice-1).\n") },
+  { name: "a numbered slug past the last repeat", check: "links",
+    expect: "fragment names no heading  #seeded-twice-2 → docs/INBOX.md",
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\n## Seeded twice\n\n## Seeded twice!\n\nSee [c](#seeded-twice-2).\n") },
+  { name: "a fragment that differs from the anchor only in case", check: "links",
+    expect: "fragment names no heading  PROBLEMS.md#Open → docs/PROBLEMS.md  (anchors are lowercase: #open",
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"), "\nSee [the open ones](PROBLEMS.md#Open).\n") },
+  { name: "a fragment that is not valid percent-encoding", check: "links",
+    expect: "fragment is not valid percent-encoding  PROBLEMS.md#open%2 → docs/PROBLEMS.md",
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"), "\nSee [the open ones](PROBLEMS.md#open%2).\n") },
+  { name: "an empty fragment", check: "links",
+    expect: "fragment names no heading  PROBLEMS.md# → docs/PROBLEMS.md",
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"), "\nSee [the register](PROBLEMS.md#).\n") },
+  { name: "a fragment that lands on a heading whose anchor depends on rendering", check: "links",
+    expect: "whose anchor this check cannot vouch for  #seeded-_emphasis_-heading → docs/INBOX.md",
+    // The quiet direction. The plain rule keeps the underscores a renderer
+    // removes, so THIS pointer is broken on the page and would have matched the
+    // guess. Refused rather than passed.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\n## Seeded _emphasis_ heading\n\nSee [it](#seeded-_emphasis_-heading).\n") },
+  { name: "a pointer a renderer resolves, at a heading this check cannot slug", check: "links",
+    expect: "#seeded-link-heading → docs/INBOX.md  (or it names one this check cannot vouch for",
+    // The loud direction, and the message has to own it: the pointer is right on
+    // the page, so "names no heading" alone would send a reader to fix a link
+    // that is not broken.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\n## Seeded [link](PROBLEMS.md) heading\n\nSee [it](#seeded-link-heading).\n") },
+  { name: "a fragment on a source file is counted as unchecked, by kind",
+    check: "links", expect: "1 #fragment(s) into non-markdown targets not checked", skipIfClean: true,
+    // The one kind of fragment with no heading to resolve to. It is accepted,
+    // and the tick has to say it was not looked at.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\nSee [the stream](../crates/sim/src/rng.rs#L1).\n") },
+  { name: "a citation past EOF in a link that also carries a fragment", check: "links",
+    expect: "citation past EOF",
+    // The fragment sits beside the citation scan, not in front of it: a link
+    // that resolves its fragment must still have its `:NN` checked.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\nSee [PROBLEMS.md:9999](PROBLEMS.md#open) for that.\n") },
+  { name: "a bare `:NN` binds to the file a fragment link names", check: "links",
+    expect: "citation past EOF  PROBLEMS.md:9999 → ",
+    // …and the file half of `PROBLEMS.md#open` is still what a following bare
+    // number means. The message shows the binding: the path, then the number.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\nSee [the open ones](PROBLEMS.md#open), at :9999.\n") },
+  { name: "a same-file `#fragment` names no file for a bare `:NN` to bind to", check: "links",
+    expect: "bare citation names no file",
+    // `[above](#open)` names a section, not a file, to a reader as much as to
+    // the check — so it leaves nothing bound, as it did before fragments were
+    // followed.
+    mutate: (d) => appendFileSync(join(d, "docs/INBOX.md"),
+      "\nSee [above](#open), at :1.\n") },
+
   // ── vocabulary: the fifth file that drifted ──────────────────────────────
   // check-vocabulary's header names design-invariants.md as one of the five
   // originally-drifted files, and it was the one the checker never opened.
@@ -1794,6 +1941,25 @@ const failures = [];
           `  the fixture is a copy of the working tree, so ${check} fails here for the same\n` +
           `  reason it would fail on its own. Untracked scratch files count.\n${out.trim()}`,
       );
+    } else if (check === "links") {
+      // Success on zero inputs, for the half of check-links that follows a
+      // fragment. The pointers to the generated lists are fragments, so a clean
+      // run that resolved none is not a corpus without anchors — it is a scanner
+      // that no longer sees them, and every seeded pointer below would still be
+      // "caught" by a check that reports each one as broken or none at all.
+      const m = FRAGMENTS_TICK.exec(out);
+      if (!m) {
+        failures.push(
+          `baseline: links passed without saying how many #fragments name a heading — ` +
+            `the count this file reads is gone from its success line\n${out.trim()}`,
+        );
+      } else if (Number(m[1]) === 0) {
+        failures.push(
+          `baseline: links resolved 0 #fragments to a heading. The pointers to the ` +
+            `generated lists (machine.md#models, senses.md#kinds-of-plan) are fragments, ` +
+            `so the resolver is not seeing them — a green tick here checks nothing`,
+        );
+      }
     }
   }
   rmSync(dir, { recursive: true, force: true });
