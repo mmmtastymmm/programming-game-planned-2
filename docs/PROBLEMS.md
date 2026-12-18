@@ -32,7 +32,7 @@ on every CI run. Do not hand-edit half of it, and do not restate it anywhere
 else; other docs cite entries and their relationships, never totals. There is one
 status block and it is rewritten in place: `git log -p` is the history.
 
-**Status 2026-12-18: 25 opened, 20 fixed — 5 open.**
+**Status 2026-12-18: 25 opened, 24 fixed — 1 open.**
 
 ## Open
 
@@ -51,40 +51,3 @@ conversion and never rechecked against deconstruction once Q42 made it the
 way to take a printer down. The user deferred retuning them to
 playtesting; this entry holds the arithmetic until then, and closes with
 the commit that changes the numbers or the rule.
-
-**P22 — After a desync the driver still takes sets into the log**
-
-`06` has a desync stop the match (Q38), and the log hold every command
-every peer applied and no other. `Driver::receive` leaves the batch it
-is reading when it records a desync, and on the next frame takes sets
-again: one for a tick not yet run enters the log, though no tick will
-run it, and a replay saved from the log holds it (I26). The work is
-[T66](TASKS.md), and this entry closes with the commit that does it.
-
-**P23 — The stall report names the next tick, whichever set is awaited**
-
-`07` has the stall's banner name the peer awaited, the tick and the
-wait. `Driver::stall` reports the tick after the last one run and the
-peers whose set for it is missing; a paused driver waits on every tick
-up to the one that carries a command, so the set it lacks can be for a
-later tick, and the report then names a tick with nobody awaited
-(I27). The work is [T67](TASKS.md), and this entry closes with the
-commit that does it.
-
-**P24 — A change of speed takes effect at the end of the frame it lands in, not on its tick**
-
-`06`'s driver loop takes the speed afresh for each tick: after a tick
-on which `SetSpeed(0)` lands, nothing more runs until a command is in
-the log. `Driver::advance` works out the ticks of a frame from the
-speed the frame began with and runs them all, so a pause lets the
-frame run out, a test holds it to that, and two peers whose frames
-fall differently pause on different ticks (I28). The work is
-[T68](TASKS.md), and this entry closes with the commit that does it.
-
-**P25 — The code lags Q75: `pick` and `drop` return nothing**
-
-Q75 ruled that `pick` and `drop` each return the amount moved when the
-action completed, and `02` states it as current. Both still return
-`None`, so a program whose source was emptied, or whose store was
-filled, while the action ran is told nothing. The work is
-[T72](TASKS.md), and this entry closes with the commit that does it.
