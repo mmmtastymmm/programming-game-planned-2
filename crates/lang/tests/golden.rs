@@ -14,6 +14,12 @@
 //! spent and the deficit it left, so a cost change that moves no call or
 //! event to another tick still moves the transcript (I5, T34).
 //!
+//! A slice and an event are written by `common`'s forms, a fixed word for
+//! each kind and its fields by name, and never by the text `Debug` prints
+//! (I30, T70): a renamed variant or field, or a toolchain that prints one
+//! another way, moves no stored hash. The forms have tests of their own
+//! below, since a transcript holds only the kinds its program reached.
+//!
 //! Four fixtures:
 //! - `showcase` — one program through most of the language, two files.
 //! - `interrupts` — the paths a match replay is least likely to cover: a
@@ -37,9 +43,16 @@
 //! contain, so a test that fails to run — an error transcript hashes the
 //! same in every process — cannot score green (CLAUDE.md).
 
+mod common;
+
+use common::{event_form, slice_form};
 use lang::data::{COSTS_TOML, LIMITS_TOML};
 use lang::num::Num;
-use lang::{Costs, Host, HostCall, Interrupt, Limits, Machine, Program, Slice, Tracer, Value};
+use lang::{
+    Costs, Event, ExcClass, Exception, Host, HostCall, Interrupt, Limits, Machine, Program, Slice,
+    Tracer, Value,
+};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -263,7 +276,7 @@ fn run_as(
         }
         let slice = slice(&mut m, &mut host, how, &mut seen);
         for ev in m.take_events() {
-            host.lines.push(format!("  event {ev:?}"));
+            host.lines.push(format!("  event {}", event_form(&ev)));
         }
         if how == How::Copied {
             m = m.deep_copy();
@@ -289,7 +302,8 @@ fn run_as(
         // The budget the slice spent and the deficit it left (T34): a cost
         // change that moves nothing to another tick still moves these.
         host.lines.push(format!(
-            "tick {tick}: {slice:?} mode={} spent={} deficit={}{record}",
+            "tick {tick}: {} mode={} spent={} deficit={}{record}",
+            slice_form(slice),
             m.mode_name(),
             m.spent(),
             m.deficit()
@@ -535,8 +549,7 @@ fn showcase_is_alive() {
         "call wait(",
         "Wait",
         "Restarted",
-        "event Fault(",
-        "AttributeError",
+        "event Fault class=AttributeError args=['nothing'] file='main.py'",
         "finally, 2",
         "overflow",
         "bot b1",
@@ -592,9 +605,9 @@ fn interrupts_are_alive() {
     let (lines, _) = interrupts();
     let text = lines.join("\n");
     for needle in [
-        "event Fault(",
-        "event Escalated { from: Fault, to: Dying }",
-        "event Redeploy { swapped: true }",
+        "event Fault class=IndexError args=[5] file='main.py'",
+        "event Escalated from=fault to=dying",
+        "event Redeploy swapped=true",
         "event Dying",
         "event Death",
         "exhausted fault",
@@ -607,7 +620,7 @@ fn interrupts_are_alive() {
         );
     }
     assert!(
-        text.contains("event Abandoned(Exception { class: KeyError"),
+        text.contains("event Abandoned class=KeyError args=['unwound']"),
         "no exception was cut off mid-unwind:\n{text}"
     );
 }
@@ -918,9 +931,9 @@ fn low_power_is_alive() {
     let text = lines.join("\n");
     for needle in [
         "event LowPower",
-        "event Escalated { from: LowPower, to: Fault }",
-        "event Fault(Exception { class: IndexError",
-        "event Redeploy { swapped: true }",
+        "event Escalated from=low_power to=fault",
+        "event Fault class=IndexError args=[15]",
+        "event Redeploy swapped=true",
         "flat at move()",
         "Held mode=main",
         "Held mode=low_power",
@@ -936,4 +949,208 @@ fn low_power_is_alive() {
             "low_power transcript lacks {needle:?}:\n{text}"
         );
     }
+}
+
+// ------------------------------------------------------------ the forms ---
+
+/// The kind of slice that follows `s`, and none after the last: walked
+/// from `Slice::Yield`, it yields every kind. The match has no wildcard
+/// arm, so a kind that is added does not compile here until it has its
+/// place in the walk — and then the test below holds its word against
+/// every other's.
+fn slice_after(s: Slice) -> Option<Slice> {
+    Some(match s {
+        Slice::Yield => Slice::Wait,
+        Slice::Wait => Slice::Held,
+        Slice::Held => Slice::Restarted,
+        Slice::Restarted => Slice::Dead,
+        Slice::Dead => Slice::Stopped,
+        Slice::Stopped => return None,
+    })
+}
+
+/// An exception as the machine locates one, for the events that hold one.
+fn exception() -> Exception {
+    Exception::new(ExcClass::KeyError, vec![Value::int(5)]).located("main.py", 9, 4)
+}
+
+/// The kind of event that follows `e`, one value of it, and none after
+/// the last, as `slice_after` has it. The two kinds that hold an
+/// exception hold the same one, and the kinds with no field have nothing
+/// but their word, so each kind is told from the others by its word alone.
+fn event_after(e: &Event) -> Option<Event> {
+    Some(match e {
+        Event::Fault(_) => Event::Abandoned(exception()),
+        Event::Abandoned(_) => Event::Escalated {
+            from: Interrupt::Fault,
+            to: Interrupt::Dying,
+        },
+        Event::Escalated { .. } => Event::Dying,
+        Event::Dying => Event::LowPower,
+        Event::LowPower => Event::Death,
+        Event::Death => Event::Redeploy { swapped: false },
+        Event::Redeploy { .. } => return None,
+    })
+}
+
+/// One event of every kind.
+fn every_kind_of_event() -> Vec<Event> {
+    let mut kinds = vec![Event::Fault(exception())];
+    while let Some(next) = kinds.last().and_then(event_after) {
+        assert!(kinds.len() < 100, "the walk comes back on itself");
+        kinds.push(next);
+    }
+    kinds
+}
+
+/// Every kind of slice has a word of its own, and the words are the ones
+/// the stored transcripts hold. A transcript cannot say this of
+/// `Stopped`, which no slice of a transcript ends as: the debugger's runs
+/// resume every stop before the tick's line is written.
+#[test]
+fn every_kind_of_slice_is_written_with_its_own_word() {
+    let mut kinds = vec![Slice::Yield];
+    while let Some(next) = kinds.last().copied().and_then(slice_after) {
+        assert!(kinds.len() < 100, "the walk comes back on itself");
+        kinds.push(next);
+    }
+    let mut seen: BTreeMap<&str, Slice> = BTreeMap::new();
+    for kind in &kinds {
+        let word = slice_form(*kind);
+        if seen.insert(word, *kind).is_some() {
+            panic!("two kinds of slice are written `{word}`");
+        }
+    }
+    let words: Vec<&str> = kinds.iter().map(|k| slice_form(*k)).collect();
+    assert_eq!(
+        words,
+        ["Yield", "Wait", "Held", "Restarted", "Dead", "Stopped"],
+        "a slice's word is part of the fixtures' format"
+    );
+}
+
+/// Every kind of event has a word of its own, and each is written as the
+/// stored transcripts hold it.
+#[test]
+fn every_kind_of_event_is_written_with_its_own_word() {
+    let kinds = every_kind_of_event();
+    let forms: Vec<String> = kinds.iter().map(event_form).collect();
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    for form in &forms {
+        let word = form.split(' ').next().expect("a word");
+        if let Some(other) = seen.insert(word, form) {
+            panic!("two kinds of event are written `{word}`: `{other}` and `{form}`");
+        }
+    }
+    assert_eq!(
+        forms,
+        [
+            "Fault class=KeyError args=[5] file='main.py' line=9 tick=4 user=-",
+            "Abandoned class=KeyError args=[5] file='main.py' line=9 tick=4 user=-",
+            "Escalated from=fault to=dying",
+            "Dying",
+            "LowPower",
+            "Death",
+            "Redeploy swapped=false",
+        ],
+        "an event's form is part of the fixtures' format"
+    );
+}
+
+/// Events alike but for one field are written apart: every field of
+/// every kind, a field that may be absent both ways, and the values a
+/// plain `str()` would run together — a number and the string of its
+/// digits, one argument with a comma in it and two.
+#[test]
+fn an_event_alike_but_for_one_field_is_written_another_way() {
+    let with = |change: &dyn Fn(&mut Exception)| {
+        let mut e = exception();
+        change(&mut e);
+        Event::Fault(e)
+    };
+    let args = |args: Vec<Value>| with(&|e| e.args = args.clone());
+    let mut events = every_kind_of_event();
+    events.extend([
+        with(&|e| e.class = ExcClass::IndexError),
+        args(vec![]),
+        args(vec![Value::int(6)]),
+        args(vec![Value::str("5")]),
+        args(vec![Value::int(5), Value::int(5)]),
+        args(vec![Value::str("a, b")]),
+        args(vec![Value::str("a"), Value::str("b")]),
+        args(vec![Value::str("a', 'b")]),
+        args(vec![Value::None]),
+        args(vec![Value::str("None")]),
+        args(vec![Value::Bool(true)]),
+        with(&|e| e.file = None),
+        with(&|e| e.file = Some("util.py".to_string())),
+        with(&|e| e.file = Some("-".to_string())),
+        with(&|e| e.line = 10),
+        with(&|e| e.tick = 5),
+        // The line and the tick the other way round.
+        with(&|e| (e.line, e.tick) = (4, 9)),
+        Event::Escalated {
+            from: Interrupt::LowPower,
+            to: Interrupt::Dying,
+        },
+        Event::Escalated {
+            from: Interrupt::Fault,
+            to: Interrupt::Death,
+        },
+        Event::Escalated {
+            from: Interrupt::Dying,
+            to: Interrupt::Fault,
+        },
+        Event::Redeploy { swapped: true },
+    ]);
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, e) in events.iter().enumerate() {
+        let form = event_form(e);
+        assert!(
+            !form.contains('\n') && !form.is_empty(),
+            "an event is one line of a transcript: {form:?}"
+        );
+        assert_eq!(form, event_form(e), "written two ways");
+        if let Some(other) = seen.insert(form.clone(), i) {
+            panic!("events {other} and {i} are both written `{form}`");
+        }
+    }
+    assert_eq!(seen.len(), events.len());
+}
+
+/// The events of a one-file program run for a tick.
+fn events_of(source: &str) -> Vec<Event> {
+    let (costs, limits) = tables();
+    let program = Program::load(&[("main.py", source)], &limits).expect("loads");
+    let mut m = Machine::new(&program, costs, limits);
+    m.tick = 1;
+    let mut host = TranscriptHost {
+        lines: vec![],
+        next_program: None,
+        charge: 0,
+    };
+    m.run_slice(&mut host);
+    m.take_events()
+}
+
+/// An exception a program raised is written as the program made it: an
+/// instance of a user class by its built-in ancestor and then the class's
+/// own name, which is the one field no stored transcript fills, and its
+/// arguments as the language writes them in a container.
+#[test]
+fn a_raised_exception_is_written_with_its_class_and_its_arguments() {
+    let forms =
+        |source: &str| -> Vec<String> { events_of(source).iter().map(event_form).collect() };
+    assert_eq!(
+        forms("class Bad(ValueError):\n    pass\nraise Bad('x', 2, [1.5, 'y'])\n"),
+        ["Fault class=ValueError args=['x', 2, [1.5, 'y']] file='main.py' line=3 tick=1 user=Bad"]
+    );
+    assert_eq!(
+        forms("\n\nraise ValueError('x', 2, [1.5, 'y'])\n"),
+        ["Fault class=ValueError args=['x', 2, [1.5, 'y']] file='main.py' line=3 tick=1 user=-"]
+    );
+    assert_eq!(
+        forms("{}['it\\'s']\n"),
+        ["Fault class=KeyError args=['it\\'s'] file='main.py' line=1 tick=1 user=-"]
+    );
 }

@@ -527,6 +527,46 @@ fn a_bonked_bots_action_ends_with_nothing_done() {
     assert_eq!(run.seen(6, 1).logs, ["stood up at -1"]);
 }
 
+/// Q75: a `pick` and a `drop` return the amount moved, a `num`. One that
+/// a bonk ends has moved nothing, and returns zero: the source keeps what
+/// it held and the bot what it carried.
+#[test]
+fn a_bonked_pick_and_a_bonked_drop_return_that_nothing_moved() {
+    // [`bonk`], with a depot of the other bot's team north of it that
+    // holds seven of ore, and the bot carrying `carried`. What the other
+    // bot logged on tick 6, the tick after the bonk, with what the depot
+    // then holds.
+    let beside_a_depot = |theirs: &str, carried: &str| {
+        let mut s = sim();
+        let model = s.world.data.model("bot");
+        assert_eq!((model.pick_ticks, model.drop_ticks), (3, 1));
+        let a = bot_at(&mut s, 0, (-4, -2));
+        let b = bot_at(&mut s, 1, (-2, -2));
+        let depot = Some("depot".to_string());
+        let depot = s.world.place(Model::Depot, TeamId(1), at((-2, -1)), depot);
+        let store = &mut s.world.machines.get_mut(&depot).unwrap().store;
+        store.insert("ore".into(), num("7"));
+        let load = &mut s.world.machines.get_mut(&b).unwrap().load;
+        load.insert("ore".into(), num(carried));
+        let run = run_on(s, &[(0, RUNNER), (1, theirs)], &[a, b], 8);
+        assert_eq!(run.seen(5, 1).pos, (-1, -2), "bonked on tick 5");
+        assert_eq!(run.logs(1).len(), 1, "{:?}", run.logs(1));
+        let held = run.sim.world.machines[&depot].store["ore"];
+        (run.seen(6, 1).logs.clone(), held)
+    };
+    // A pick begun on tick 4, which would have completed on tick 6.
+    let picking = "wait(3)\ngot = pick('ore')\nlog('pick returned', got, 'with', me().load['ore'])\nwait(1000)\n";
+    let (logs, held) = beside_a_depot(picking, "0");
+    assert_eq!(logs, ["pick returned 0 with 0"]);
+    assert_eq!(held, num("7"));
+    // A drop begun on tick 5, the tick the bonk completes in: the bot
+    // that bonks has the lower id, so its completion comes first.
+    let dropping = "wait(4)\ngot = drop('ore')\nlog('drop returned', got, 'with', me().load['ore'])\nwait(1000)\n";
+    let (logs, held) = beside_a_depot(dropping, "6");
+    assert_eq!(logs, ["drop returned 0 with 6"]);
+    assert_eq!(held, num("7"));
+}
+
 #[test]
 fn a_bonk_off_a_cliff_is_a_fall() {
     // The pit's edge: the bot at (1, -1) is put into the pit, four deep.

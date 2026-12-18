@@ -205,3 +205,74 @@ while True:
     let at = run(&routed, 600).expect("go_to never reached the goal");
     eprintln!("go_to reached (3, 0) at tick {at}");
 }
+
+/// Two bots of team 0's beside one depot, which holds `stored` ore, each
+/// carrying `carried`, make `call` in the same slice of their programs,
+/// `call` being one of `act`'s for the action named. What each call
+/// answered, the bot of the lower id first; and whether the two bots'
+/// actions began in one tick, which is `false` where the calls were
+/// refused before they began.
+fn both_try(call: &str, action: &str, stored: i128, carried: i128) -> ([bool; 2], bool) {
+    let data = Data::load().unwrap();
+    let mut sim = Sim::new(Map::parse(MAP, &data).unwrap());
+    let num = |n: i128| lang::Num::from_int(n).unwrap();
+    let team = TeamId(0);
+    let w = &mut sim.world;
+    let bots = [TilePos { x: -4, y: -2 }, TilePos { x: -3, y: -1 }]
+        .map(|p| w.place(Model::Bot, team, p, Some("bot".into())));
+    let at = TilePos { x: -3, y: -2 };
+    let depot = w.place(Model::Depot, team, at, Some("depot".into()));
+    let store = &mut w.machines.get_mut(&depot).unwrap().store;
+    store.insert("ore".into(), num(stored));
+    for id in bots {
+        let load = &mut w.machines.get_mut(&id).unwrap().load;
+        load.insert("ore".into(), num(carried));
+    }
+    let bot = format!(
+        "from act import try_pick, try_drop\n\nanswer = {call}\nwhile True:\n    wait(100)\n"
+    );
+    let mut together = false;
+    for tick in 0..20 {
+        let commands = if tick == 0 { opening(&bot) } else { vec![] };
+        let report = sim.step(&commands, &[]);
+        assert!(report.dropped.is_empty(), "{:?}", report.dropped);
+        for m in &sim.snapshot().machines {
+            assert!(m.fault.is_none(), "tick {tick}: {:?}", m.fault);
+        }
+        // An action sounds as it begins.
+        let heard = sim.world.sounds_prev.iter().filter(|s| s.cause == action);
+        together |= heard.count() == 2;
+    }
+    let answers = bots.map(|id| {
+        let m = &sim.world.machines[&id];
+        assert_eq!(m.busy(), Some("wait"), "the bot's program did not go on");
+        match m.program.as_ref().unwrap().global("answer") {
+            Some(lang::Value::Bool(b)) => b,
+            other => panic!("`{call}` answered {other:?}"),
+        }
+    });
+    (answers, together)
+}
+
+/// Q75: `act.try_pick` and `act.try_drop` say whether anything moved, so
+/// each is `False` too where its action ran and moved nothing. Two bots
+/// begin the same action at one depot in one tick, and the completions go
+/// by id: the first bot empties the depot, or fills it, and the second's
+/// action completes having moved nothing.
+#[test]
+fn try_pick_and_try_drop_say_whether_anything_moved() {
+    // Five in the depot, a pick's worth: all of it goes to the first bot.
+    let pick = |stored| both_try("try_pick('ore')", "pick", stored, 0);
+    assert_eq!(pick(5), ([true, false], true));
+    // Seven: the second bot takes the two that are left.
+    assert_eq!(pick(7), ([true, true], true));
+    // Six carried, and room for the first bot's six and no more; then
+    // room for eight.
+    let drop = |stored, carried| both_try("try_drop('ore')", "drop", stored, carried);
+    assert_eq!(drop(494, 6), ([true, false], true));
+    assert_eq!(drop(492, 6), ([true, true], true));
+    // A call refused before it begins is `False`, as it was: nothing to
+    // pick, and nothing carried to drop.
+    assert_eq!(pick(0), ([false, false], false));
+    assert_eq!(drop(0, 0), ([false, false], false));
+}

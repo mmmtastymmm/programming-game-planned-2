@@ -4,12 +4,14 @@
 // of scripts/ci.sh, because every case here needs a cargo build.
 //
 // The gates under test are the ones docs/06's table names: the golden replay,
-// the language fixtures, the language's cross-process trace, the source scan,
-// the forks and watches, the determinism battery, and the battery's
-// cross-architecture compare. A mutation is a defect that once shipped or one
-// a gate claims to catch: a drifted hash, a transcript gone missing, a match
-// that ran one tick, a float in the wrong crate, a watch that costs budget, an
-// emitter that prints no hash line, two architectures that disagree. The suite asserts the unmutated tree passes every gate, and
+// the state hash's encoding of an effect, the language fixtures, the
+// language's cross-process trace, the source scan, the forks and watches, the
+// determinism battery, and the battery's cross-architecture compare. A
+// mutation is a defect that once shipped or one a gate claims to catch: a
+// drifted hash, two kinds of effect hashed under one tag, a transcript gone
+// missing, two kinds of slice written with one word, a match that ran one
+// tick, a float in the wrong crate, a watch that costs budget, an emitter that
+// prints no hash line, two architectures that disagree. The suite asserts the unmutated tree passes every gate, and
 // that every mutation is caught by the named gate with a message naming the
 // real problem.
 //
@@ -99,6 +101,7 @@ export function runRustGates(repo) {
   // docs/06, Testing: one entry per gate the table names.
   const GATES = {
     "replay-golden": cargo("-p", "replay", "--test", "golden"),
+    "effect-hash": cargo("-p", "sim", "--test", "effect_hash"),
     "lang-golden": cargo("-p", "lang", "--test", "golden"),
     "lang-determinism": cargo("-p", "lang", "--test", "determinism"),
     "source-scan": cargo("-p", "sim", "--test", "no_floats"),
@@ -146,6 +149,16 @@ export function runRustGates(repo) {
       expect: "fell out of step with its memory", files: ["crates/sim/src/tick.rs"],
       mutate: (d) => edit(join(d, "crates/sim/src/tick.rs"), /t\.known\[idx\] = true;\n/, "") },
 
+    // ── an effect in the state hash (docs/06, The state hash; T63) ──────────
+    // An attack and a deconstruction hold one field each, the same one, so
+    // their tags are all that tells them apart. The golden replay cannot be
+    // trusted to see it: it sees only the kinds its match happens to have in
+    // progress, and would call it a drifted hash.
+    { name: "effect hash: two kinds of effect under one tag", check: "effect-hash",
+      expect: "hash alike", files: ["crates/sim/src/tick.rs"],
+      mutate: (d) => edit(join(d, "crates/sim/src/tick.rs"),
+        /(Effect::Attack \{ target \} => \{\n\s*h\.write_u8\()6(\);)/, (_, head, tail) => `${head}5${tail}`) },
+
     // ── the language fixtures ───────────────────────────────────────────────
     { name: "language fixture: a stored hash changed", check: "lang-golden",
       expect: "hash drift in `showcase` with an identical transcript", files: [`${langGolden}/showcase.hashes.txt`],
@@ -162,6 +175,13 @@ export function runRustGates(repo) {
     { name: "language fixture: a transcript gone missing", check: "lang-golden",
       expect: "no stored transcript for `interrupts`", files: [`${langGolden}/interrupts.transcript.txt`],
       mutate: (d) => unlinkSync(join(d, langGolden, "interrupts.transcript.txt")) },
+    // The words a transcript writes a slice and an event with are written
+    // out, not taken from `Debug` (I30, T70). No transcript holds a slice
+    // that ended `Stopped`, so no stored fixture moves when it takes
+    // another kind's word: only the test of the forms sees it.
+    { name: "language fixture: two kinds of slice written with one word", check: "lang-golden",
+      expect: "two kinds of slice are written `Held`", files: ["crates/lang/tests/common/mod.rs"],
+      mutate: (d) => edit(join(d, "crates/lang/tests/common/mod.rs"), 'Slice::Stopped => "Stopped"', 'Slice::Stopped => "Held"') },
 
     // ── the source scan (CLAUDE.md rules 2, 3 and 4) ────────────────────────
     { name: "source scan: a float in net", check: "source-scan",
@@ -252,6 +272,17 @@ export function runRustGates(repo) {
     { name: "prose row: a field of a record the row of its builtin does not name", check: "spec-tables",
       expect: "the row for `hear` does not name", files: ["docs/02-machines/senses.md"],
       mutate: (d) => edit(join(d, "docs/02-machines/senses.md"), /^(\| `hear\(\)` \|.*?)`loudness`/m, "$1loudness") },
+    // The in-game help (I25, T69). `paint` and the printer are the first of
+    // their lists, and `loudness` a field a sound has always had.
+    { name: "help: a kind of plan the entry of `plans` does not name", check: "spec-tables",
+      expect: 'and not ["paint"] (the list: docs/02-machines/senses.md', files: ["data/language/docs.toml"],
+      mutate: (d) => edit(join(d, "data/language/docs.toml"), '"paint", "overlay"', '"overlay"') },
+    { name: "help: an entry that names two of the models by hand", check: "spec-tables",
+      expect: "[game.build] names 2 of the", files: ["data/language/docs.toml"],
+      mutate: (d) => edit(join(d, "data/language/docs.toml"), "Place a site for `model` on", 'Place a site for `model`, "printer" or "pylon", on') },
+    { name: "help: a field of a record that its builtin's entry does not name", check: "spec-tables",
+      expect: "[game.hear] does not name, in backticks, the field `loudness`", files: ["data/language/docs.toml"],
+      mutate: (d) => edit(join(d, "data/language/docs.toml"), "`loudness` and `tick`", "loudness and `tick`") },
     { name: "crates: a dependency in a manifest's tests that the doc does not show", check: "spec-tables",
       expect: "the generated `crates` list is not what the code says", files: ["crates/net/Cargo.toml"],
       mutate: (d) => writeFileSync(join(d, "crates/net/Cargo.toml"),

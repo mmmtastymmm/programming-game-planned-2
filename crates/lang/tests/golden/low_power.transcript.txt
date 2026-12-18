@@ -46,11 +46,11 @@ tick 14: Held mode=low_power spent=10 deficit=0
   call wait()
 tick 15: Wait mode=low_power spent=4 deficit=0
   call log(on_fault, IndexError: 15, 21, 16)
-  event Escalated { from: LowPower, to: Fault }
-  event Fault(Exception { class: IndexError, args: [Num(num(15))], file: Some("main.py"), line: 21, tick: 16, user: None })
+  event Escalated from=low_power to=fault
+  event Fault class=IndexError args=[15] file='main.py' line=21 tick=16 user=-
 tick 16: Restarted mode=main spent=39 deficit=0 record=IndexError: 15@main.py:21 tick 16 vde304f91cf20ad41
   call wait()
-  event Redeploy { swapped: true }
+  event Redeploy swapped=true
 tick 17: Wait mode=main spent=5 deficit=0 record=IndexError: 15@main.py:21 tick 16 vde304f91cf20ad41
   call log(main, 17)
   call move(n)

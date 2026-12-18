@@ -548,7 +548,9 @@ impl Sim {
         }
     }
 
-    /// The effect of an action completing (`docs/02`, Actions).
+    /// The effect of an action completing (`docs/02`, Actions), and what
+    /// its call returns to the program: the amount moved, for a `pick`
+    /// and a `drop` (Q75), and `None` for every other action.
     fn finish(&mut self, id: EntityId, effect: Effect) -> Value {
         let w = &mut self.world;
         match effect {
@@ -590,6 +592,10 @@ impl Sim {
                         *l = l.checked_add(amount).unwrap_or(Num::MAX);
                     }
                 }
+                // What the bot took of what the source then held: zero
+                // where it was emptied while the action ran, which is no
+                // fault, and no other source is tried (Q75).
+                return Value::Num(amount);
             }
             Effect::Drop { kind, into } => {
                 let load = w
@@ -635,6 +641,9 @@ impl Sim {
                         }
                     }
                 }
+                // What the bot put, of the room the store then had: zero
+                // where it was filled while the action ran (Q75).
+                return Value::Num(amount);
             }
             Effect::Build { model, at, remove } => {
                 // The call's test again, before anything is taken down

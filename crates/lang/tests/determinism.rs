@@ -6,7 +6,12 @@
 //!
 //! The trace is every `log` line, every host call, the slice kinds and the
 //! fault records, in order: what the sim would feed into its state hash.
+//! A slice and an event are written by `common`'s forms, as the stored
+//! fixtures' are, and never by the text `Debug` prints (I30, T70).
 
+mod common;
+
+use common::{event_form, slice_form};
 use lang::data::{COSTS_TOML, LIMITS_TOML};
 use lang::{Costs, Event, Host, HostCall, Limits, Machine, Program, Slice, Value};
 use std::rc::Rc;
@@ -82,9 +87,10 @@ fn trace() -> Vec<String> {
     for tick in 1..=400u64 {
         m.tick = tick;
         let slice = m.run_slice(&mut host);
-        host.lines.push(format!("tick {tick}: {slice:?}"));
+        host.lines
+            .push(format!("tick {tick}: {}", slice_form(slice)));
         for ev in m.take_events() {
-            host.lines.push(format!("event {ev:?}"));
+            host.lines.push(format!("event {}", event_form(&ev)));
             if matches!(ev, Event::Fault(_)) {
                 faults = faults.wrapping_add(1);
             }
@@ -132,7 +138,7 @@ fn the_trace_covers_what_it_claims() {
         "tick 1:",
         "Wait",
         "resumed",
-        "Fault(Exception { class: ZeroDivisionError",
+        "event Fault class=ZeroDivisionError args=[] file='main.py'",
     ] {
         assert!(text.contains(needle), "trace lacks {needle:?}:\n{text}");
     }

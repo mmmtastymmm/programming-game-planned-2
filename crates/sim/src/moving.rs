@@ -4,7 +4,7 @@
 //! by its own move, and by a bonk.
 
 use crate::map::{Slope, TilePos};
-use crate::world::{EntityId, World};
+use crate::world::{Effect, EntityId, World};
 use lang::{Num, Value};
 
 impl World {
@@ -150,11 +150,19 @@ impl World {
         if let Some(t) = self.machines.get_mut(&target) {
             t.pace = 0;
             // Its action ends with nothing done: the builtin it waited
-            // in returns, and its program goes on from there.
-            if t.action.take().is_some()
+            // in returns, and its program goes on from there. A `pick`
+            // and a `drop` return the amount moved (Q75), which here is
+            // nothing: a `num` still, so that a program reading it does
+            // not meet a `None` only when its bot is bonked.
+            if let Some(action) = t.action.take()
                 && let Some(p) = t.program.as_mut()
             {
-                p.resume(Value::None);
+                let moves = matches!(action.effect, Effect::Pick { .. } | Effect::Drop { .. });
+                p.resume(if moves {
+                    Value::Num(Num::ZERO)
+                } else {
+                    Value::None
+                });
             }
         }
         if let Some(Slope::Drop(levels)) = slope {

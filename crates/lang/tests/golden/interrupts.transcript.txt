@@ -9,13 +9,13 @@ tick 3: Restarted mode=main spent=163 deficit=0
 tick 4: Wait mode=main spent=3 deficit=0
 tick 5: raise redeploy
   call wait()
-  event Redeploy { swapped: true }
+  event Redeploy swapped=true
 tick 5: Wait mode=main spent=3 deficit=0
   call log(main, 5)
 tick 6: Yield mode=main spent=200 deficit=0
   call log(finally, 5)
   call log(on_fault, IndexError: 5, 10, 6)
-  event Fault(Exception { class: IndexError, args: [Num(num(5))], file: Some("main.py"), line: 10, tick: 6, user: None })
+  event Fault class=IndexError args=[5] file='main.py' line=10 tick=6 user=-
 tick 7: Yield mode=fault spent=200 deficit=0 record=IndexError: 5@main.py:10 tick 6 vfeb8de7e3654d78b
 tick 8: Yield mode=fault spent=200 deficit=0 record=IndexError: 5@main.py:10 tick 6 vfeb8de7e3654d78b
 tick 9: Yield mode=fault spent=200 deficit=0 record=IndexError: 5@main.py:10 tick 6 vfeb8de7e3654d78b
@@ -28,7 +28,7 @@ tick 15: Yield mode=fault spent=200 deficit=0 record=IndexError: 5@main.py:10 ti
 tick 16: Yield mode=fault spent=200 deficit=0 record=IndexError: 5@main.py:10 tick 6 vfeb8de7e3654d78b
   call log(on_dying starts)
   call wait()
-  event Escalated { from: Fault, to: Dying }
+  event Escalated from=fault to=dying
   event Dying
 tick 17: Wait mode=dying spent=167 deficit=0 record=exhausted fault@main.py:21 tick 17 vfeb8de7e3654d78b
   call log(on_dying resumed, 17)
@@ -51,7 +51,7 @@ tick 7: Yield mode=main spent=200 deficit=0
 tick 8: raise dying
   call log(on_dying starts)
   call wait()
-  event Abandoned(Exception { class: KeyError, args: [Str("unwound")], file: Some("main.py"), line: 9, tick: 5, user: None })
+  event Abandoned class=KeyError args=['unwound'] file='main.py' line=9 tick=5 user=-
   event Dying
 tick 8: Wait mode=dying spent=7 deficit=0 record=KeyError: unwound@main.py:9 tick 5 vfeb8de7e3654d78b
 tick 9: raise death

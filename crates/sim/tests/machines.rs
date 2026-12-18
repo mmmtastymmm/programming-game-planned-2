@@ -367,9 +367,15 @@ fn bot_at(s: &mut Sim, p: TilePos) -> EntityId {
 /// A depot of team 0 placed by fiat at `(x, y)`, holding `amount` of
 /// `kind`.
 fn depot_holding(s: &mut Sim, x: i32, y: i32, kind: &str, amount: i128) -> EntityId {
+    depot_of(s, 0, x, y, kind, amount)
+}
+
+/// A depot of `team` placed by fiat at `(x, y)`, holding `amount` of
+/// `kind`.
+fn depot_of(s: &mut Sim, team: u32, x: i32, y: i32, kind: &str, amount: i128) -> EntityId {
     let id = s.world.place(
         Model::Depot,
-        TeamId(0),
+        TeamId(team),
         TilePos::new(x, y),
         Some("depot".into()),
     );
@@ -564,6 +570,437 @@ fn a_pick_of_earth_takes_from_a_depot_that_holds_some() {
     assert_eq!(s.world.machines[&earthy].store["earth"], Num::ZERO);
     assert_eq!(s.world.machines[&ore_only].store["ore"], int(7));
     assert_eq!(s.world.machines[&bot].load["ore"], Num::ZERO);
+}
+
+/// A tile with no deposit beside it, and none beside the tiles west and
+/// north of it: where a depot stands for two bots to work at once, one
+/// from the west of it and one from the north.
+const SHARED: TilePos = TilePos::new(0, 0);
+const WEST_OF_SHARED: TilePos = TilePos::new(-1, 0);
+const NORTH_OF_SHARED: TilePos = TilePos::new(0, 1);
+/// Beside the tile north of [`SHARED`], and not beside the tile west.
+const ASIDE: TilePos = TilePos::new(1, 1);
+
+fn carry(s: &mut Sim, id: EntityId, kind: &str, amount: i128) {
+    s.world
+        .machines
+        .get_mut(&id)
+        .unwrap()
+        .load
+        .insert(kind.into(), int(amount));
+}
+
+fn carried(s: &Sim, id: EntityId, kind: &str) -> Num {
+    s.world.machines[&id].load[kind]
+}
+
+fn held(s: &Sim, id: EntityId, kind: &str) -> Num {
+    s.world.machines[&id].store[kind]
+}
+
+/// What `call` returned to each of `bots`, which are team 0's (Q75).
+///
+/// Every bot of the team is given a program that makes the call once and
+/// keeps what it returns. The call begins an action in the first tick,
+/// which completes `ticks` on, the action's own; and main flow goes on in
+/// the slice after, whatever the action moved. So this fails if a bot's
+/// call was refused, if its action took any other time, or if it
+/// faulted; and if what the call returned is not a `num`.
+fn returned(s: &mut Sim, call: &str, ticks: u64, bots: &[EntityId]) -> Vec<Num> {
+    let name = call.split('(').next().unwrap();
+    let health: Vec<Num> = bots.iter().map(|id| s.world.machines[id].health).collect();
+    let program = format!("got = {call}\nlog('on')\nwait(1000)\n");
+    let lines = |s: &Sim, id: &EntityId| -> Vec<String> {
+        let log = &s.world.machines[id].log;
+        log.iter().map(|l| l.text.clone()).collect()
+    };
+    run(s, vec![deploy(0, "bot", &program)], 1);
+    let heard = s.world.sounds_prev.iter().filter(|snd| snd.cause == name);
+    assert_eq!(heard.count(), bots.len(), "a `{name}` sounds as it begins");
+    // In progress until the last of its ticks.
+    for tick in 2..=ticks {
+        for id in bots {
+            let busy = s.world.machines[id].busy();
+            assert_eq!(busy, Some(name), "before tick {tick}");
+        }
+        run(s, vec![], 1);
+    }
+    for id in bots {
+        let m = &s.world.machines[id];
+        assert!(m.action.is_none(), "{:?} after {ticks} ticks", m.action);
+        assert!(lines(s, id).is_empty(), "{:?}", lines(s, id));
+    }
+    run(s, vec![], 1);
+    bots.iter()
+        .zip(health)
+        .map(|(id, health)| {
+            let m = &s.world.machines[id];
+            assert_eq!(lines(s, id), ["on"], "main flow did not go on");
+            assert_eq!(m.busy(), Some("wait"));
+            assert_eq!(m.health, health, "a fault costs health");
+            match m.program.as_ref().expect("a program").global("got") {
+                Some(lang::Value::Num(n)) => n,
+                other => panic!("`{call}` returned {other:?}, not a num"),
+            }
+        })
+        .collect()
+}
+
+fn pick_ticks(s: &Sim) -> u64 {
+    s.world.data.model("bot").pick_ticks
+}
+
+fn drop_ticks(s: &Sim) -> u64 {
+    s.world.data.model("bot").drop_ticks
+}
+
+/// Q75: `pick` returns what the bot took as the action completed. With
+/// more in the source than the rate and room for it, that is the rate —
+/// from a deposit, and from a depot, of ore and of earth.
+#[test]
+fn a_pick_returns_the_amount_it_took() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let rate = s.world.data.model("bot").pick_rate["ore"];
+    assert_eq!(rate, int(5));
+    let ticks = pick_ticks(&s);
+    assert_eq!(returned(&mut s, "pick('ore')", ticks, &[bot]), [rate]);
+    assert_eq!(carried(&s, bot, "ore"), rate);
+
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let depot = depot_holding(&mut s, 0, 1, "ore", 7);
+    assert_eq!(returned(&mut s, "pick('ore')", ticks, &[bot]), [int(5)]);
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, depot, "ore")),
+        (int(5), int(2))
+    );
+
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let depot = depot_holding(&mut s, 0, 1, "earth", 9);
+    assert_eq!(s.world.data.model("bot").pick_rate["earth"], int(4));
+    assert_eq!(returned(&mut s, "pick('earth')", ticks, &[bot]), [int(4)]);
+    assert_eq!(
+        (carried(&s, bot, "earth"), held(&s, depot, "earth")),
+        (int(4), int(5))
+    );
+}
+
+/// Q75: a source that holds less than the rate gives what it holds, and
+/// a bot with less room than the rate takes what it has room for; the
+/// call returns that part.
+#[test]
+fn a_pick_returns_the_part_the_source_held_or_the_bot_had_room_for() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let depot = depot_holding(&mut s, 0, 1, "ore", 3);
+    let ticks = pick_ticks(&s);
+    assert_eq!(returned(&mut s, "pick('ore')", ticks, &[bot]), [int(3)]);
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, depot, "ore")),
+        (int(3), Num::ZERO)
+    );
+
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let depot = depot_holding(&mut s, 0, 1, "ore", 7);
+    assert_eq!(s.world.data.model("bot").capacity["ore"], int(10));
+    carry(&mut s, bot, "ore", 8);
+    assert_eq!(returned(&mut s, "pick('ore')", ticks, &[bot]), [int(2)]);
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, depot, "ore")),
+        (int(10), int(5))
+    );
+}
+
+/// Q75: the source is chosen as the action begins and taken from as it
+/// completes, of what it then holds. Two bots begin a pick from one depot
+/// in one tick; the completions go by id, so the first takes its rate and
+/// the second what is left — a part, or nothing. A pick that takes
+/// nothing returns zero: it is no fault, its ticks and its sound are
+/// spent, and no other source is tried, though a stocked depot stands
+/// beside the bot.
+#[test]
+fn a_pick_returns_nothing_where_the_source_was_emptied_while_it_ran() {
+    let mut s = sim();
+    let first = bot_at(&mut s, WEST_OF_SHARED);
+    let second = bot_at(&mut s, NORTH_OF_SHARED);
+    assert!(first < second);
+    let depot = depot_holding(&mut s, SHARED.x, SHARED.y, "ore", 5);
+    // Beside the second bot alone, and of a higher id: not the one it
+    // chose.
+    let other = depot_holding(&mut s, ASIDE.x, ASIDE.y, "ore", 9);
+    assert!(depot < other);
+    let ticks = pick_ticks(&s);
+    assert_eq!(
+        returned(&mut s, "pick('ore')", ticks, &[first, second]),
+        [int(5), Num::ZERO]
+    );
+    assert_eq!(
+        (carried(&s, first, "ore"), carried(&s, second, "ore")),
+        (int(5), Num::ZERO)
+    );
+    assert_eq!(
+        (held(&s, depot, "ore"), held(&s, other, "ore")),
+        (Num::ZERO, int(9))
+    );
+
+    // Seven in it: the rate to the first, and the two left to the second.
+    let mut s = sim();
+    let first = bot_at(&mut s, WEST_OF_SHARED);
+    let second = bot_at(&mut s, NORTH_OF_SHARED);
+    let depot = depot_holding(&mut s, SHARED.x, SHARED.y, "ore", 7);
+    assert_eq!(
+        returned(&mut s, "pick('ore')", ticks, &[first, second]),
+        [int(5), int(2)]
+    );
+    assert_eq!(held(&s, depot, "ore"), Num::ZERO);
+
+    // A deposit mined out under a pick, by fiat, gives nothing either.
+    let mut s = sim();
+    let bot = bot_at(&mut s, BESIDE_DEPOSIT);
+    let program = "got = pick('ore')\nwait(1000)\n";
+    run(&mut s, vec![deploy(0, "bot", program)], 1);
+    let begun = s.world.machines[&bot].action.as_ref().map(|a| &a.effect);
+    assert!(
+        matches!(begun, Some(Effect::Pick { from, .. }) if *from == PickSource::Deposit(DEPOSIT)),
+        "{begun:?}"
+    );
+    mine_out(&mut s);
+    run(&mut s, vec![], ticks);
+    let m = &s.world.machines[&bot];
+    assert_eq!(m.busy(), Some("wait"), "main flow did not go on");
+    assert_eq!(carried(&s, bot, "ore"), Num::ZERO);
+    match m.program.as_ref().unwrap().global("got") {
+        Some(lang::Value::Num(n)) => assert_eq!(n, Num::ZERO),
+        other => panic!("`pick('ore')` returned {other:?}, not a num"),
+    }
+}
+
+/// Q75: `drop` returns what the bot put as the action completed: its
+/// whole load, where the store has room for it — of ore and of earth.
+#[test]
+fn a_drop_returns_the_amount_it_put() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let depot = depot_holding(&mut s, 0, 1, "ore", 0);
+    carry(&mut s, bot, "ore", 6);
+    let ticks = drop_ticks(&s);
+    assert_eq!(returned(&mut s, "drop('ore')", ticks, &[bot]), [int(6)]);
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, depot, "ore")),
+        (Num::ZERO, int(6))
+    );
+
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let depot = depot_holding(&mut s, 0, 1, "earth", 2);
+    carry(&mut s, bot, "earth", 3);
+    assert_eq!(returned(&mut s, "drop('earth')", ticks, &[bot]), [int(3)]);
+    assert_eq!(
+        (carried(&s, bot, "earth"), held(&s, depot, "earth")),
+        (Num::ZERO, int(5))
+    );
+}
+
+/// Q75: a store with less room than the load takes what it has room for;
+/// the call returns that part, and the bot keeps the rest.
+#[test]
+fn a_drop_returns_the_part_the_store_had_room_for() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    assert_eq!(s.world.data.model("depot").store["ore"], int(500));
+    let depot = depot_holding(&mut s, 0, 1, "ore", 497);
+    carry(&mut s, bot, "ore", 6);
+    let ticks = drop_ticks(&s);
+    assert_eq!(returned(&mut s, "drop('ore')", ticks, &[bot]), [int(3)]);
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, depot, "ore")),
+        (int(3), int(500))
+    );
+}
+
+/// Q75: the store is chosen as the action begins and filled as it
+/// completes, of the room it then has. Two bots begin a drop into one
+/// depot in one tick; the completions go by id, so the first puts its
+/// load and the second what there is still room for — a part, or
+/// nothing. A drop that puts nothing returns zero: it is no fault, the
+/// bot keeps its load, and no other store is tried, though a depot with
+/// room stands beside the bot.
+#[test]
+fn a_drop_returns_nothing_where_the_store_was_filled_while_it_ran() {
+    let mut s = sim();
+    let first = bot_at(&mut s, WEST_OF_SHARED);
+    let second = bot_at(&mut s, NORTH_OF_SHARED);
+    assert!(first < second);
+    // Room for six, and for four in the one beside the second bot alone:
+    // the most room is what a drop chooses.
+    let depot = depot_holding(&mut s, SHARED.x, SHARED.y, "ore", 494);
+    let other = depot_holding(&mut s, ASIDE.x, ASIDE.y, "ore", 496);
+    carry(&mut s, first, "ore", 6);
+    carry(&mut s, second, "ore", 6);
+    let ticks = drop_ticks(&s);
+    assert_eq!(
+        returned(&mut s, "drop('ore')", ticks, &[first, second]),
+        [int(6), Num::ZERO]
+    );
+    assert_eq!(
+        (carried(&s, first, "ore"), carried(&s, second, "ore")),
+        (Num::ZERO, int(6))
+    );
+    assert_eq!(
+        (held(&s, depot, "ore"), held(&s, other, "ore")),
+        (int(500), int(496))
+    );
+
+    // Room for eight: the first bot's six, and two of the second's.
+    let mut s = sim();
+    let first = bot_at(&mut s, WEST_OF_SHARED);
+    let second = bot_at(&mut s, NORTH_OF_SHARED);
+    let depot = depot_holding(&mut s, SHARED.x, SHARED.y, "ore", 492);
+    carry(&mut s, first, "ore", 6);
+    carry(&mut s, second, "ore", 6);
+    assert_eq!(
+        returned(&mut s, "drop('ore')", ticks, &[first, second]),
+        [int(6), int(2)]
+    );
+    assert_eq!(
+        (carried(&s, second, "ore"), held(&s, depot, "ore")),
+        (int(4), int(500))
+    );
+}
+
+/// What `drop(kind)` did for the bot `id`, over the tick it was called in
+/// and the one after: whether an action began, which lands in the tick
+/// it begins in.
+fn dropped(s: &mut Sim, id: EntityId, kind: &str) -> bool {
+    assert_eq!(drop_ticks(s), 1);
+    let program = format!(
+        "try:\n    drop('{kind}')\n    log('dropped')\nexcept ValueError:\n    log('refused')\nwait(1000)\n"
+    );
+    run(s, vec![deploy(0, "bot", &program)], 1);
+    let first: Vec<String> = s.world.machines[&id]
+        .log
+        .iter()
+        .map(|l| l.text.clone())
+        .collect();
+    run(s, vec![], 1);
+    let second: Vec<String> = s.world.machines[&id]
+        .log
+        .iter()
+        .map(|l| l.text.clone())
+        .collect();
+    match (first.as_slice(), second.as_slice()) {
+        ([], [line]) if line == "dropped" => true,
+        ([line], []) if line == "refused" => false,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Q74: a depot is a source for `pick` whatever team it is of, chosen
+/// with the others beside the bot by the order it always had. A rival's
+/// depot, of the lower id, is taken from before the team's own: a depot
+/// can be raided.
+#[test]
+fn a_pick_of_ore_takes_from_a_rivals_depot() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    assert_eq!(s.world.machines[&bot].team, TeamId(0));
+    let theirs = depot_of(&mut s, 1, 1, 0, "ore", 7);
+    let ours = depot_holding(&mut s, 0, 1, "ore", 9);
+    assert!(theirs < ours);
+    assert_eq!(s.world.machines[&theirs].team, TeamId(1));
+    assert_eq!(
+        pick_begun(&mut s, bot, "ore"),
+        Some(PickSource::Depot(theirs))
+    );
+    assert_eq!(load_after_pick(&mut s, bot, "ore"), int(5));
+    assert_eq!(
+        (held(&s, theirs, "ore"), held(&s, ours, "ore")),
+        (int(2), int(9))
+    );
+    // And with no depot beside the bot but the rival's.
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let theirs = depot_of(&mut s, 1, 1, 0, "ore", 7);
+    assert_eq!(
+        pick_begun(&mut s, bot, "ore"),
+        Some(PickSource::Depot(theirs))
+    );
+    assert_eq!(load_after_pick(&mut s, bot, "ore"), int(5));
+    assert_eq!(held(&s, theirs, "ore"), int(2));
+}
+
+/// Q74: a depot takes a `drop` whatever team it is of, chosen with the
+/// others beside the bot by the room each has. A rival's depot with the
+/// more room is filled before the team's own.
+#[test]
+fn a_drop_of_ore_goes_into_a_rivals_depot() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let ours = depot_holding(&mut s, 0, 1, "ore", 100);
+    let theirs = depot_of(&mut s, 1, 1, 0, "ore", 20);
+    assert!(ours < theirs);
+    assert_eq!(s.world.machines[&theirs].team, TeamId(1));
+    carry(&mut s, bot, "ore", 6);
+    assert!(dropped(&mut s, bot, "ore"));
+    assert_eq!(carried(&s, bot, "ore"), Num::ZERO);
+    assert_eq!(
+        (held(&s, theirs, "ore"), held(&s, ours, "ore")),
+        (int(26), int(100))
+    );
+    // And with no depot beside the bot but the rival's.
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let theirs = depot_of(&mut s, 1, 1, 0, "ore", 20);
+    carry(&mut s, bot, "ore", 6);
+    assert!(dropped(&mut s, bot, "ore"));
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, theirs, "ore")),
+        (Num::ZERO, int(26))
+    );
+}
+
+/// Q74: a site takes a `drop` whatever team it is of, so a rival's site
+/// can be filled, and built for it: the drop that fills it starts its
+/// construction, and the depot that comes of it is the rival's.
+#[test]
+fn a_drop_of_ore_goes_into_a_rivals_site() {
+    let mut s = sim();
+    let bot = bot_at(&mut s, SHARED);
+    let at = TilePos::new(1, 0);
+    let site = s.world.place(Model::Site, TeamId(1), at, None);
+    let price = s.world.price(TeamId(1), Model::Depot);
+    assert_eq!(price["ore"], int(40));
+    let m = s.world.machines.get_mut(&site).unwrap();
+    m.becomes = Some(Model::Depot);
+    m.store_capacity = price;
+    m.store.insert("ore".into(), int(24));
+    carry(&mut s, bot, "ore", 6);
+    assert!(dropped(&mut s, bot, "ore"));
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, site, "ore")),
+        (Num::ZERO, int(30))
+    );
+    assert_eq!(s.world.machines[&site].construction, None);
+    // Ten more fill it.
+    carry(&mut s, bot, "ore", 10);
+    assert!(dropped(&mut s, bot, "ore"));
+    assert_eq!(
+        (carried(&s, bot, "ore"), held(&s, site, "ore")),
+        (Num::ZERO, int(40))
+    );
+    assert!(s.world.machines[&site].construction.is_some());
+    let ticks = s.world.data.model("depot").build_ticks;
+    run(&mut s, vec![], ticks);
+    let built = s
+        .world
+        .machines
+        .values()
+        .find(|m| m.pos == at)
+        .expect("a building where the site stood");
+    assert_eq!((built.model, built.team), (Model::Depot, TeamId(1)));
 }
 
 /// Q42: a printer's price is `cost + n × cost_step`, `n` the team's

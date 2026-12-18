@@ -2,8 +2,13 @@
 # signature, in the annotation style of docs/01's Annotations, and a short
 # description. The rules themselves live in docs/01 (the language's
 # builtins), docs/02 (the game's) and data/language/costs.toml (what each
-# costs); this file only explains them. A test keeps it in step: every
-# builtin has an entry and every entry is a builtin.
+# costs); this file only explains them. Two tests keep it in step. Every
+# builtin has an entry and every entry is a builtin (crates/render, the
+# hover). And a [game] entry lists nothing by hand that the docs have a
+# generated list of (crates/sim/tests/spec_tables.rs): it names every
+# model a bot builds, every kind of plan or every resource, or it names
+# none and says where they are; and the entry of a builtin that returns
+# a record names every field of it.
 #
 # Not world state and not hashed: this is text for the reader.
 
@@ -21,22 +26,26 @@ own and stands above the straight line from the ground it stands on to
 the ground it looks at. Ground no higher than its own hides nothing, so
 it sees down into a hollow past the bank. It sees one tile further for
 each level it stands above the tile it looks at, and one less for each
-level below, so a hill sees far and a pit sees little.
+level below, so a hill sees far and a pit sees little. A building that
+is stopped (dark, dry or clogged) sees nothing.
 
-Costs one unit per machine returned."""
+Costs more for each machine returned."""
 
 [game.hear]
 signature = "hear() -> list[Sound]"
 doc = """
 Every sound your team heard during the previous tick, nearest first. A
 sound has `cause`, `pos`, `loudness` and `tick`, and never names who made
-it. Rock and height hide nothing from hearing."""
+it. Rock and height hide nothing from hearing; a building that is
+stopped (dark, dry or clogged) hears nothing.
+
+Costs more for each sound returned."""
 
 [game.tile]
 signature = "tile(x: int, y: int) -> Tile | None"
 doc = """
-The tile at (x, y) as your team knows it: `state` ("visible" or
-"remembered"), `terrain`, `height` (its level, a whole number; a bot
+The tile at (x, y) as your team knows it: `x`, `y`, `state` ("visible"
+or "remembered"), `terrain`, `height` (its level, a whole number; a bot
 steps between tiles at most one level apart), `water` (how deep the
 water on it stands, in levels; a bot wades up to one level), `spring`
 and `sink` (the rate of one on the tile, in levels a tick, or None),
@@ -54,26 +63,28 @@ doc = """
 Every tile in the rectangle that your team has seen, sorted by row then
 column. The rectangle is clipped to the map, so a huge one is safe.
 
-Costs one unit per tile returned."""
+Costs more for each tile returned."""
 
 [game.me]
 signature = "me() -> Machine"
 doc = """
-This machine's own record: `id`, `name`, `model`, `team`, `pos`, `health`,
-`busy`, `progress`, `charge` (what its battery holds), `battery` (what
-it can hold) and `flooded`; `load`, `color`, `flat` (out of power) and
-`pace` (what it has gained by keeping moving, from 0 to `pace_max`; see
-`move`) for a bot; `store`, `powered` and `grid` for a building. Every
-machine also has `water` (what its tank holds, in levels) and `tank`
-(what it can hold); a building has `watered` and `network`, and a spout
-or a purifier `pouring`. Every machine has `dirt` (the waste dissolved
-in its tank's water, in units of waste), and a building `clogged` (it
-has no room for its waste, or for the dirt of the water it would use or
-pass, and stops as a dark one does) and `fouled` (its water came to it
-dirty: the dirt joins its store as waste, and it loses a little health
-every tick while it is) and `burning` (it burned waste in the last
-tick, which only an incinerator does; while it burns it makes smog on
-its own tile).
+This machine's own record: `id`, `name`, `kind` (bot or building),
+`model`, `team`, `deployment` (the model whose program it runs, or None
+if it runs none), `pos`, `health`, `busy`, `progress`, `charge` (what
+its battery holds), `battery` (what it can hold) and `flooded`; `load`,
+`color`, `flat` (out of power) and `pace` (what it has gained by keeping
+moving, from 0 to `pace_max`; see `move`) for a bot; `store`, `powered`
+and `grid` for a building, and `printing` (the ticks left on its print)
+for a printer. Every machine also has `water` (what its tank holds, in
+levels) and `tank` (what it can hold); a building has `watered` and
+`network`, and a spout or a purifier `pouring`. Every machine has `dirt`
+(the waste dissolved in its tank's water, in units of waste), and a
+building `clogged` (it has no room for its waste, or for the dirt of the
+water it would use or pass, and stops as a dark one does) and `fouled`
+(its water came to it dirty: the dirt joins its store as waste, and it
+loses a little health every tick while it is) and `burning` (it burned
+waste in the last tick, which only an incinerator does; while it burns
+it makes smog on its own tile).
 
 A flooded machine loses health every tick: a bot in more water than it
 wades, a building on a wet tile. A flooded bot cannot move, and a flooded
@@ -87,7 +98,10 @@ Your team's pending plans of one kind: "paint", "overlay", "building",
 "wire", "ground" or "pipe", as (x, y, value) tuples sorted by row then
 column. The value is a color, a label, a model, True for a wire or a
 pipe, or the height a ground plan asks for, or None for a plan to
-clear."""
+clear.
+
+Raises ValueError for any other kind. Costs more for each plan
+returned."""
 
 [game.power]
 signature = "power() -> list[Power]"
@@ -96,7 +110,7 @@ Your team's grids as the last power step left them, one record each:
 `grid` (its label, the id of its oldest building), `generation` and
 `drain` per tick, `stored` (the charge in its batteries) and `capacity`.
 
-Costs one unit per grid returned."""
+Costs more for each grid returned."""
 
 [game.wires]
 signature = "wires() -> list[tuple[int, int]]"
@@ -104,7 +118,7 @@ doc = """
 Every tile carrying your team's own wire, as (x, y), sorted by row then
 column.
 
-Costs one unit per tile returned."""
+Costs more for each tile returned."""
 
 [game.water]
 signature = "water() -> list[Water]"
@@ -115,7 +129,7 @@ record each: `network` (its label, the id of its oldest building),
 (what its buildings need a tick), `stored` (the water in its tanks) and
 `capacity`, each in levels.
 
-Costs one unit per network returned."""
+Costs more for each network returned."""
 
 [game.pipes]
 signature = "pipes() -> list[tuple[int, int]]"
@@ -123,19 +137,23 @@ doc = """
 Every tile carrying your team's own pipe, as (x, y), sorted by row then
 column.
 
-Costs one unit per tile returned."""
+Costs more for each tile returned."""
 
 [game.painted]
 signature = "painted(color: str) -> list[tuple[int, int]]"
 doc = """
-Every tile your team sees or remembers painted `color`, as (x, y) tuples.
-Paint belongs to the tile, not to a team."""
+Every tile your team sees or remembers painted `color`, as (x, y) tuples
+sorted by row then column. Paint belongs to the tile, not to a team.
+
+Costs more for each tile returned."""
 
 [game.overlaid]
 signature = "overlaid(label: str) -> list[tuple[int, int]]"
 doc = """
 Every tile your team sees or remembers carrying the overlay `label`, as
-(x, y) tuples."""
+(x, y) tuples sorted by row then column.
+
+Costs more for each tile returned."""
 
 # ------------------------------------------------------------ actions ---
 # An action waits: the machine yields until it completes. One that cannot
@@ -181,23 +199,34 @@ Raises ValueError if no step is possible, the bot is already there, or
 it is flooded."""
 
 [game.pick]
-signature = "pick(kind: str) -> None"
+signature = "pick(kind: str) -> num"
 doc = """
-Take `kind` ("ore") from the nearest adjacent deposit or depot, as much
-as `pick_rate`, what is there and your free capacity allow.
+Take `kind` ("ore" or "earth") from an adjacent deposit or depot that
+holds some: as much as `pick_rate`, what it holds and your free capacity
+allow. A deposit comes before a depot, which may be any team's; among
+deposits the lower x then y, among depots the lower id.
 
 "waste" is taken from an adjacent building whose store holds some, any
 model's and any team's, lower id first; or, with no such building, from
 a tile that holds some: your own first, then an adjacent one.
 
-Raises ValueError if that comes to nothing."""
+The source is chosen as the action begins and taken from as it
+completes. Returns the amount taken: 0 if the source was emptied
+meanwhile.
+
+Raises ValueError if nothing beside you holds any, or you have no room
+for it."""
 
 [game.drop]
-signature = "drop(kind: str) -> None"
+signature = "drop(kind: str) -> num"
 doc = """
 Put what you carry of `kind` into the adjacent building or site with the
-most room for it. A printer never takes a drop, but of "waste", which
-goes into any building with room for it, any team's.
+most room for it, any team's, the lower id among equals. A printer never
+takes a drop, but of "waste", which goes into any building with room for
+it.
+
+The store is chosen as the action begins and filled as it completes.
+Returns the amount put: 0 if the store was filled meanwhile.
 
 Raises ValueError if nothing adjacent has room, or you carry none."""
 
@@ -218,7 +247,8 @@ signature = "recharge() -> None"
 doc = """
 Take charge from the adjacent powered building that holds the most —
 any team's — up to that building's rate and what your battery has room
-for. A printer and a charger have batteries.
+for. A building's `charge` is what it holds; one that is dark, dry or
+clogged gives none.
 
 Raises ValueError if nothing adjacent has charge to give, or your battery
 is full."""
@@ -226,12 +256,16 @@ is full."""
 [game.build]
 signature = "build(model: str, x: int, y: int) -> None"
 doc = """
-Place a site for `model` ("printer", "depot", "solar", "charger" or
-"pylon") on the adjacent tile
-(x, y), which must be ground with no deposit or building, and holding
-no waste. The site is
-finished by dropping its price in ore into it. A building plan on the
-tile is the usual target, and is used up.
+Place a site for `model` on the adjacent tile (x, y). `model` is any
+building a bot builds: the tools window lists them. The tile must be
+ground with no deposit, no spring or sink, not wet, holding no waste,
+and with no machine on it. The site is finished by dropping its price
+in ore into it.
+
+Your team's building plan for `model` on the tile is the usual target,
+and is used up. A building on that planned tile is taken down first, as
+part of the same action, but it must hold no waste, which it would
+spill on the tile.
 
 Raises ValueError if the tile cannot take it."""
 
@@ -254,20 +288,23 @@ Raises ValueError if the tile has no paint plan with a color."""
 signature = "unpaint(x: int, y: int) -> None"
 doc = """
 Remove the paint from the adjacent tile (x, y). Any team's bot may.
+Your team's paint plan to clear the tile is used up.
 
 Raises ValueError if the tile is not painted."""
 
 [game.overlay]
 signature = "overlay(x: int, y: int) -> None"
 doc = """
-Carry out your team's overlay plan on the adjacent tile (x, y).
+Carry out your team's overlay plan on the adjacent tile (x, y). An
+overlay already there is removed first, as part of the same action.
 
 Raises ValueError if the tile has no overlay plan with a label."""
 
 [game.unoverlay]
 signature = "unoverlay(x: int, y: int) -> None"
 doc = """
-Remove the overlay from the adjacent tile (x, y).
+Remove the overlay from the adjacent tile (x, y). Any team's bot may.
+Your team's overlay plan to clear the tile is used up.
 
 Raises ValueError if the tile has none."""
 
@@ -335,7 +372,8 @@ machine on it or moving onto it, or you carry no earth."""
 signature = "mine(x: int, y: int) -> None"
 doc = """
 Turn the adjacent rock tile (x, y) into ground at the height it has.
-Nothing is gained. Water and sight that the rock held back pass.
+Nothing is gained. Water and sight that the rock held back pass. A
+ground plan the mine satisfies is used up.
 
 Raises ValueError if the tile is not rock."""
 
@@ -344,18 +382,19 @@ signature = "deconstruct(x: int, y: int) -> None"
 doc = """
 Take down the building or site on the adjacent tile (x, y). Its store
 and any print in progress are lost, but for the waste in its store,
-which is spilled on its tile. Any team's bot may.
+which is spilled on its tile. Any team's bot may. Your team's building
+plan to clear the tile is used up.
 
 Raises ValueError if there is nothing there."""
 
 [game.attack]
 signature = "attack(id: int) -> None"
 doc = """
-Hit the machine with this id: one your team can see, within
-`attack_range` and in this bot's line of sight, which rock and higher
-ground between the two block as they block `see`. Height does not
-change the range. On completion, if it is still in range and sight, it
-loses `attack_damage` health.
+Hit the machine with this id, any team's and your own included: one
+your team can see, within `attack_range` and in this bot's line of
+sight, which rock and higher ground between the two block as they block
+`see`. Height does not change the range. On completion, if it is still
+in range and sight, it loses `attack_damage` health.
 
 Raises ValueError if it cannot be attacked now."""
 
