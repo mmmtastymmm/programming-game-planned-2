@@ -26,7 +26,7 @@ Known-wrong *decided* text is not a question — it goes in
 [PROBLEMS.md](PROBLEMS.md). Raw unsorted observations go in
 [INBOX.md](INBOX.md).
 
-**Status 2026-12-06.** Every question this file has issued is answered
+**Status 2026-12-18.** Every question this file has issued is answered
 but those under **Open** below. An answered question is a file of its own
 in [history/questions-answered/](history/questions-answered/README.md),
 which says what it amended and which docs it changed, and its ruling is a

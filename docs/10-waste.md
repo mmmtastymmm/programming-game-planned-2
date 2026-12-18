@@ -290,3 +290,7 @@ refuses data in which `grains` is nothing.
   lies beside.
 - **More makers.** Only a printing printer makes waste today, and every
   number here is a placeholder until the game is played.
+- **A purifier with a need for water of its own.** Today's has none.
+  One given a need could not meet it from its own tank once it was
+  dry, since a stopped purifier's tank gives nothing (Dirty water in a
+  network), and would wait on another supply at its outlet.

@@ -167,6 +167,16 @@ Q22's is shared with `docs/03`, which cites it. Where a ruling says
   room for it. A deposit mined out, or an empty depot, no longer stands
   between a bot and a stocked one beside it; `pick("waste")` already
   went so (Q69).
+- **Ore and earth cross teams, as waste does (Q74).** A bot's `pick`
+  takes from an adjacent depot whatever team it is of, and its `drop`
+  puts into an adjacent depot or site whatever team: a depot may be
+  raided, and a rival's site filled. Nothing defends a depot; a printer
+  defends itself (Q30) and takes no ore.
+- **`pick` and `drop` return what they moved (Q75, amending Q22).** Each
+  moves, when it completes, what the source then holds or the store
+  then has room for, and returns that amount, a `num`: nothing, where
+  another bot emptied the source or filled the store while the action
+  ran. No fault is raised for it, and no other source is tried.
 - **Buildings make waste, and bots haul it (Q69).** The ruling is
   [10-waste](../10-waste.md)'s. This doc carries the rows it adds to a
   machine: the resource `waste`; the models `landfill`, `composter`,
