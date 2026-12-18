@@ -60,9 +60,11 @@ The two meet only through `Deploy`.
   and `Class.method`, through single inheritance, and only then a game or
   language builtin or an exception class, whose text is in
   [data/language/docs.toml](../../data/language/docs.toml) — every builtin
-  has an entry there, checked against the language and the cost table. A
-  name the file assigns at its top level hides the builtin it shares a
-  name with. An attribute of anything but a plain name — `me().pos` — and
+  has an entry there, checked against the language and the cost table,
+  and a game builtin's entry is held to the generated lists (`06`,
+  Testing). A name the file assigns at its top level hides the builtin
+  it shares a name with. An attribute of anything but a plain name —
+  `me().pos` — and
   a name that resolves to nothing show no box: a guess is worse than
   silence. A file that stops parsing while it is typed keeps its last
   outline, so its hovers go on working. Hovers read only the tree, never

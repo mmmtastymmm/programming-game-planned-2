@@ -912,3 +912,212 @@ fn the_starter_tree_has_a_program_for_each_model_that_runs_one() {
         "data/starter/robots: a program for each deployment"
     );
 }
+
+// --------------------------------------------------- the in-game help ---
+
+/// The help the editor shows when the pointer rests on a builtin (Q57).
+/// It is kept by hand, and it explains: the rules are the docs'.
+const HELP: &str = "data/language/docs.toml";
+
+/// The game builtins' entries in the help, `[game.*]`, by builtin: each
+/// one's signature and its description, as one text.
+fn help() -> BTreeMap<String, String> {
+    let parsed: toml::Table = read(HELP).parse().unwrap_or_else(|e| panic!("{HELP}: {e}"));
+    let game = parsed
+        .get("game")
+        .and_then(|v| v.as_table())
+        .unwrap_or_else(|| panic!("{HELP} has no [game]"));
+    let help: BTreeMap<String, String> = game
+        .iter()
+        .map(|(name, entry)| {
+            let part = |key: &str| -> &str {
+                entry
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_else(|| panic!("{HELP} [game.{name}] has no `{key}`"))
+            };
+            (
+                name.clone(),
+                format!("{}\n{}", part("signature"), part("doc")),
+            )
+        })
+        .collect();
+    // Before anything is asked of the entries: a check that read none
+    // would pass on nothing.
+    let has: BTreeSet<&str> = help.keys().map(String::as_str).collect();
+    let want: BTreeSet<&str> = sim::host::BUILTINS.iter().copied().collect();
+    assert_eq!(has, want, "{HELP} [game]: an entry for each builtin");
+    help
+}
+
+/// What a text names in double quotes, the way a program writes a
+/// value: every run of lower-case letters, digits and `_` that stands
+/// between two `"`. Whatever stands between two quotes and is not such
+/// a word — the `, ` between two values — is none, so the words are
+/// found whether or not the quotes pair up.
+fn quoted(text: &str) -> BTreeSet<String> {
+    let parts: Vec<&str> = text.split('"').collect();
+    let between = parts.len().saturating_sub(1).max(1);
+    parts
+        .get(1..between)
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+        .map(|p| p.to_string())
+        .collect()
+}
+
+/// An entry of the help that is not held to a list yet, and the list:
+/// the entry is another task's as this is written. An entry here must
+/// still break the rule — once it keeps it, the test fails until its
+/// line is taken out, so that none outlives its reason.
+///
+/// `pick` names `"ore"`, which was the one resource when it was
+/// written, and `"waste"`, and not `"earth"`.
+const NOT_HELD_YET: &[(&str, &str)] = &[("pick", "resources")];
+
+/// The help lists nothing by hand that the docs have a generated list
+/// of (I25): the models a bot builds, the kinds of plan, the resources.
+/// An entry that names two or more items of one of those lists, in
+/// double quotes, names every item of it; so does the entry of `plans`
+/// whatever it names, since its argument is a kind of plan. An entry
+/// that would rather not names none, and says where they are.
+#[test]
+fn the_help_names_every_item_of_a_generated_list_or_none() {
+    let data = Data::load().expect("the shipped tables load");
+    // Each list, where the docs have it, and its items as a program
+    // writes them. A model no bot builds is no argument of a builtin.
+    let lists: [(&str, &str, Vec<String>); 3] = [
+        (
+            "models a bot builds",
+            "docs/02-machines/machine.md, `generated:models`",
+            Model::ALL
+                .iter()
+                .filter(|m| m.buildable())
+                .map(|m| m.name().to_string())
+                .collect(),
+        ),
+        (
+            "kinds of plan",
+            "docs/02-machines/senses.md, `generated:plan-kinds`",
+            plan_kinds().iter().map(|k| k.name().to_string()).collect(),
+        ),
+        (
+            "resources",
+            "docs/02-machines/machine.md, `generated:resources`",
+            data.machines.kinds.clone(),
+        ),
+    ];
+    let mut wrong: Vec<String> = Vec::new();
+    let mut let_off: usize = 0;
+    for (entry, text) in help() {
+        let named = quoted(&text);
+        for (what, place, items) in &lists {
+            assert!(!items.is_empty(), "the list of {what} is read");
+            let (has, lacks): (Vec<&String>, Vec<&String>) =
+                items.iter().partition(|item| named.contains(*item));
+            let whole = entry == "plans" && *what == "kinds of plan";
+            let broken = (has.len() >= 2 || whole) && !lacks.is_empty();
+            if NOT_HELD_YET.contains(&(entry.as_str(), *what)) {
+                let_off = let_off.saturating_add(1);
+                if !broken {
+                    wrong.push(format!(
+                        "[game.{entry}] keeps the rule for the {what} now: \
+                         take its line out of `NOT_HELD_YET`"
+                    ));
+                }
+                continue;
+            }
+            if broken {
+                wrong.push(format!(
+                    "[game.{entry}] names {} of the {} {what} by hand, {has:?}, \
+                     and not {lacks:?} (the list: {place})",
+                    has.len(),
+                    items.len(),
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{HELP}: an entry of the help that names the items of a generated list \
+         names every one, or names none and says where they are.\n{}",
+        wrong.join("\n")
+    );
+    // A line of `NOT_HELD_YET` that names no entry, or no list, lets
+    // nothing off and would stand for ever.
+    assert_eq!(
+        let_off,
+        NOT_HELD_YET.len(),
+        "`NOT_HELD_YET` names an entry or a list there is none of"
+    );
+}
+
+/// The fields of the record each of these builtins returns, as the sim
+/// makes it: `me`'s are every attribute a machine of any model carries.
+fn records_returned() -> Vec<(&'static str, Vec<String>)> {
+    let data = Data::load().expect("the shipped tables load");
+    let map = Map::parse(MAP, &data).expect("the roster's map parses");
+    let mut sim = Sim::with_data(map, data);
+    let per_level = sim.world.data.world.water.parts;
+    // A tick, so that the team has seen the tile its printer stands on.
+    sim.step(&[], &[]);
+    let tile = sim::records::tile_record(&mut sim.world, TeamId(0), TilePos::new(-10, 1));
+    let sound = sim::records::sound_record(&sim::world::Sound {
+        cause: "move".to_string(),
+        pos: TilePos::new(0, 0),
+        loudness: 0,
+        tick: 0,
+    });
+    let power = sim::records::power_record(&sim::world::GridFigures {
+        grid: sim::EntityId(0),
+        generation: lang::Num::ZERO,
+        drain: lang::Num::ZERO,
+        stored: lang::Num::ZERO,
+        capacity: lang::Num::ZERO,
+    });
+    let water = sim::records::water_record(
+        &sim::world::NetworkFigures {
+            network: sim::EntityId(0),
+            supply: 0,
+            drain: 0,
+            stored: 0,
+            capacity: 0,
+        },
+        per_level,
+    );
+    vec![
+        ("me", attribute_names(&attributes())),
+        ("tile", fields_of(tile)),
+        ("hear", fields_of(sound)),
+        ("power", fields_of(power)),
+        ("water", fields_of(water)),
+    ]
+}
+
+/// The help of a builtin that returns a record names every field of
+/// it, each in backticks, as its row in `02` does: the attributes are a
+/// generated list too, and a field the help leaves out is one a player
+/// does not know to read.
+#[test]
+fn the_help_of_a_builtin_that_returns_a_record_names_every_field() {
+    let help = help();
+    let mut wrong: Vec<String> = Vec::new();
+    for (builtin, fields) in records_returned() {
+        assert!(!fields.is_empty(), "the record of `{builtin}` is read");
+        let text = &help[builtin];
+        for field in fields {
+            if !text.contains(&format!("`{field}`")) {
+                wrong.push(format!(
+                    "[game.{builtin}] does not name, in backticks, the field `{field}` \
+                     of the record `{builtin}` returns"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{HELP}:\n{}", wrong.join("\n"));
+}

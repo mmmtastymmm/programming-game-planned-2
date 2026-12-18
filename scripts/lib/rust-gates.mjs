@@ -272,6 +272,17 @@ export function runRustGates(repo) {
     { name: "prose row: a field of a record the row of its builtin does not name", check: "spec-tables",
       expect: "the row for `hear` does not name", files: ["docs/02-machines/senses.md"],
       mutate: (d) => edit(join(d, "docs/02-machines/senses.md"), /^(\| `hear\(\)` \|.*?)`loudness`/m, "$1loudness") },
+    // The in-game help (I25, T69). `paint` and the printer are the first of
+    // their lists, and `loudness` a field a sound has always had.
+    { name: "help: a kind of plan the entry of `plans` does not name", check: "spec-tables",
+      expect: 'and not ["paint"] (the list: docs/02-machines/senses.md', files: ["data/language/docs.toml"],
+      mutate: (d) => edit(join(d, "data/language/docs.toml"), '"paint", "overlay"', '"overlay"') },
+    { name: "help: an entry that names two of the models by hand", check: "spec-tables",
+      expect: "[game.build] names 2 of the", files: ["data/language/docs.toml"],
+      mutate: (d) => edit(join(d, "data/language/docs.toml"), "Place a site for `model` on", 'Place a site for `model`, "printer" or "pylon", on') },
+    { name: "help: a field of a record that its builtin's entry does not name", check: "spec-tables",
+      expect: "[game.hear] does not name, in backticks, the field `loudness`", files: ["data/language/docs.toml"],
+      mutate: (d) => edit(join(d, "data/language/docs.toml"), "`loudness` and `tick`", "loudness and `tick`") },
     { name: "crates: a dependency in a manifest's tests that the doc does not show", check: "spec-tables",
       expect: "the generated `crates` list is not what the code says", files: ["crates/net/Cargo.toml"],
       mutate: (d) => writeFileSync(join(d, "crates/net/Cargo.toml"),
