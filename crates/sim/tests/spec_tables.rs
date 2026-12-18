@@ -976,9 +976,9 @@ fn quoted(text: &str) -> BTreeSet<String> {
 /// still break the rule — once it keeps it, the test fails until its
 /// line is taken out, so that none outlives its reason.
 ///
-/// `pick` names `"ore"`, which was the one resource when it was
-/// written, and `"waste"`, and not `"earth"`.
-const NOT_HELD_YET: &[(&str, &str)] = &[("pick", "resources")];
+/// None today: `pick` was the one, naming two of the three resources,
+/// until T72 gave its entry all three.
+const NOT_HELD_YET: &[(&str, &str)] = &[];
 
 /// The help lists nothing by hand that the docs have a generated list
 /// of (I25): the models a bot builds, the kinds of plan, the resources.

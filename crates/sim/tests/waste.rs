@@ -828,6 +828,202 @@ fn a_bot_drops_waste_into_any_building_with_room_a_rivals_printer_among_them() {
     assert_eq!(state(&s), n(["10", "500", "0"]));
 }
 
+/// What `call` returned to each of `bots`, which are team 0's (Q75): each
+/// is given a program that makes the call once and keeps what it returns,
+/// and the match runs the action's `ticks` and the one after, in which
+/// main flow goes on. It must be a `num`; and no bot's call may be
+/// refused or fault, whatever its action moved.
+fn returned(s: &mut Sim, call: &str, ticks: u64, bots: &[EntityId]) -> Vec<Num> {
+    let program = format!("got = {call}\nlog('on')\nwait(1000)\n");
+    let health: Vec<Num> = bots.iter().map(|id| machine(s, *id).health).collect();
+    let lines = run_all(s, vec![deploy(0, "bot", &program)], ticks);
+    assert!(lines.is_empty(), "{lines:?}");
+    for id in bots {
+        assert_eq!(machine(s, *id).busy(), None, "after {ticks} ticks");
+    }
+    let lines = run_all(s, vec![], 1);
+    bots.iter()
+        .zip(health)
+        .map(|(id, health)| {
+            assert!(lines.contains(&(*id, "on".to_string())), "{lines:?}");
+            assert_eq!(machine(s, *id).health, health, "a fault costs health");
+            match machine(s, *id).program.as_ref().unwrap().global("got") {
+                Some(lang::Value::Num(n)) => n,
+                other => panic!("`{call}` returned {other:?}, not a num"),
+            }
+        })
+        .collect()
+}
+
+/// Q75, for waste: `pick("waste")` returns what the bot took as the
+/// action completed — the rate, or the part the source held or the bot
+/// had room for, from a building's store and off a tile.
+#[test]
+fn a_pick_of_waste_returns_the_amount_it_took() {
+    let mut s = quiet();
+    let ticks = s.world.data.model("bot").pick_ticks;
+    let bot = place(&mut s, Model::Bot, T0, at(0, 0));
+    let landfill = place(&mut s, Model::Landfill, T0, at(1, 0));
+    set_stored(&mut s, landfill, "6");
+    // The pick rate, of the six it holds.
+    let got = returned(&mut s, "pick('waste')", ticks, &[bot]);
+    assert_eq!(got, [num("4")]);
+    assert_eq!(
+        (stored(&s, landfill), carried(&s, bot)),
+        (num("2"), num("4"))
+    );
+    // What is there, which is less than the rate.
+    set_carried(&mut s, bot, "0");
+    let got = returned(&mut s, "pick('waste')", ticks, &[bot]);
+    assert_eq!(got, [num("2")]);
+    assert_eq!(
+        (stored(&s, landfill), carried(&s, bot)),
+        (Num::ZERO, num("2"))
+    );
+    // Off the bot's own tile, a part of a unit.
+    set_carried(&mut s, bot, "0");
+    set_lying(&mut s, at(0, 0), "1.5");
+    let got = returned(&mut s, "pick('waste')", ticks, &[bot]);
+    assert_eq!(got, [num("1.5")]);
+    assert_eq!(
+        (lying(&s, at(0, 0)), carried(&s, bot)),
+        (Num::ZERO, num("1.5"))
+    );
+    // Off a tile beside it, what the bot has room for.
+    set_carried(&mut s, bot, "3");
+    set_lying(&mut s, at(-1, 0), "3");
+    let got = returned(&mut s, "pick('waste')", ticks, &[bot]);
+    assert_eq!(got, [num("1")]);
+    assert_eq!(
+        (lying(&s, at(-1, 0)), carried(&s, bot)),
+        (num("2"), num("4"))
+    );
+}
+
+/// Q75, for waste: two bots begin a pick from one source in one tick,
+/// and the completions go by id. The first takes what the source holds
+/// and the second nothing: zero is returned, with no fault, and nothing
+/// else beside the bot is taken from. From a building's store, and off a
+/// tile.
+#[test]
+fn a_pick_of_waste_returns_nothing_where_the_source_was_emptied_while_it_ran() {
+    let mut s = quiet();
+    let ticks = s.world.data.model("bot").pick_ticks;
+    let first = place(&mut s, Model::Bot, T0, at(-1, 0));
+    let second = place(&mut s, Model::Bot, T0, at(0, 1));
+    assert!(first < second);
+    let landfill = place(&mut s, Model::Landfill, T0, at(0, 0));
+    set_stored(&mut s, landfill, "4");
+    // Waste beside the second bot alone, on a tile: a building comes
+    // before a tile, so it is not what the bot chose.
+    set_lying(&mut s, at(1, 1), "3");
+    let got = returned(&mut s, "pick('waste')", ticks, &[first, second]);
+    assert_eq!(got, [num("4"), Num::ZERO]);
+    assert_eq!(
+        (carried(&s, first), carried(&s, second)),
+        (num("4"), Num::ZERO)
+    );
+    assert_eq!(
+        (stored(&s, landfill), lying(&s, at(1, 1))),
+        (Num::ZERO, num("3"))
+    );
+
+    // Six in it: the rate to the first, and the two left to the second.
+    let mut s = quiet();
+    let first = place(&mut s, Model::Bot, T0, at(-1, 0));
+    let second = place(&mut s, Model::Bot, T0, at(0, 1));
+    let landfill = place(&mut s, Model::Landfill, T0, at(0, 0));
+    set_stored(&mut s, landfill, "6");
+    let got = returned(&mut s, "pick('waste')", ticks, &[first, second]);
+    assert_eq!(got, [num("4"), num("2")]);
+    assert_eq!(stored(&s, landfill), Num::ZERO);
+
+    // Off a tile: the first bot stands on the waste, the second beside
+    // it, and each has no other waste near.
+    let mut s = quiet();
+    let first = place(&mut s, Model::Bot, T0, at(0, 0));
+    let second = place(&mut s, Model::Bot, T0, at(1, 0));
+    set_lying(&mut s, at(0, 0), "3");
+    let got = returned(&mut s, "pick('waste')", ticks, &[first, second]);
+    assert_eq!(got, [num("3"), Num::ZERO]);
+    assert_eq!(
+        (carried(&s, first), carried(&s, second), lying(&s, at(0, 0))),
+        (num("3"), Num::ZERO, Num::ZERO)
+    );
+}
+
+/// Q75, for waste: `drop("waste")` returns what the bot put as the
+/// action completed — its load, or the part the store had room for.
+#[test]
+fn a_drop_of_waste_returns_the_amount_it_put() {
+    let mut s = quiet();
+    let ticks = s.world.data.model("bot").drop_ticks;
+    let bot = place(&mut s, Model::Bot, T0, at(0, 0));
+    let landfill = place(&mut s, Model::Landfill, T0, at(1, 0));
+    set_carried(&mut s, bot, "4");
+    let got = returned(&mut s, "drop('waste')", ticks, &[bot]);
+    assert_eq!(got, [num("4")]);
+    assert_eq!(
+        (stored(&s, landfill), carried(&s, bot)),
+        (num("4"), Num::ZERO)
+    );
+    // Room for one and a half of the four it carries.
+    set_stored(&mut s, landfill, "498.5");
+    set_carried(&mut s, bot, "4");
+    let got = returned(&mut s, "drop('waste')", ticks, &[bot]);
+    assert_eq!(got, [num("1.5")]);
+    assert_eq!(
+        (stored(&s, landfill), carried(&s, bot)),
+        (num("500"), num("2.5"))
+    );
+}
+
+/// Q75, for waste: two bots begin a drop into one building in one tick,
+/// and the completions go by id. The first fills it and the second puts
+/// nothing: zero is returned, with no fault, the bot keeps its load, and
+/// no other building beside it is filled.
+#[test]
+fn a_drop_of_waste_returns_nothing_where_the_store_was_filled_while_it_ran() {
+    let mut s = quiet();
+    let ticks = s.world.data.model("bot").drop_ticks;
+    let first = place(&mut s, Model::Bot, T0, at(-1, 0));
+    let second = place(&mut s, Model::Bot, T0, at(0, 1));
+    assert!(first < second);
+    // Room for four, and for two in the one beside the second bot alone:
+    // the most room is what a drop chooses.
+    let landfill = place(&mut s, Model::Landfill, T0, at(0, 0));
+    let other = place(&mut s, Model::Landfill, T0, at(1, 1));
+    set_stored(&mut s, landfill, "496");
+    set_stored(&mut s, other, "498");
+    set_carried(&mut s, first, "4");
+    set_carried(&mut s, second, "4");
+    let got = returned(&mut s, "drop('waste')", ticks, &[first, second]);
+    assert_eq!(got, [num("4"), Num::ZERO]);
+    assert_eq!(
+        (carried(&s, first), carried(&s, second)),
+        (Num::ZERO, num("4"))
+    );
+    assert_eq!(
+        (stored(&s, landfill), stored(&s, other)),
+        (num("500"), num("498"))
+    );
+
+    // Room for five: the first bot's four, and one of the second's.
+    let mut s = quiet();
+    let first = place(&mut s, Model::Bot, T0, at(-1, 0));
+    let second = place(&mut s, Model::Bot, T0, at(0, 1));
+    let landfill = place(&mut s, Model::Landfill, T0, at(0, 0));
+    set_stored(&mut s, landfill, "495");
+    set_carried(&mut s, first, "4");
+    set_carried(&mut s, second, "4");
+    let got = returned(&mut s, "drop('waste')", ticks, &[first, second]);
+    assert_eq!(got, [num("4"), num("1")]);
+    assert_eq!(
+        (stored(&s, landfill), carried(&s, second)),
+        (num("500"), num("3"))
+    );
+}
+
 /// `docs/10`, Hauling it: a bot may fill a rival's printer until it
 /// clogs. The drop lands in step 3, and the waste step of the same tick
 /// finds the printing printer with no room.

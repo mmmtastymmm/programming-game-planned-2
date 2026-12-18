@@ -199,23 +199,34 @@ Raises ValueError if no step is possible, the bot is already there, or
 it is flooded."""
 
 [game.pick]
-signature = "pick(kind: str) -> None"
+signature = "pick(kind: str) -> num"
 doc = """
-Take `kind` ("ore") from the nearest adjacent deposit or depot, as much
-as `pick_rate`, what is there and your free capacity allow.
+Take `kind` ("ore" or "earth") from an adjacent deposit or depot that
+holds some: as much as `pick_rate`, what it holds and your free capacity
+allow. A deposit comes before a depot, which may be any team's; among
+deposits the lower x then y, among depots the lower id.
 
 "waste" is taken from an adjacent building whose store holds some, any
 model's and any team's, lower id first; or, with no such building, from
 a tile that holds some: your own first, then an adjacent one.
 
-Raises ValueError if that comes to nothing."""
+The source is chosen as the action begins and taken from as it
+completes. Returns the amount taken: 0 if the source was emptied
+meanwhile.
+
+Raises ValueError if nothing beside you holds any, or you have no room
+for it."""
 
 [game.drop]
-signature = "drop(kind: str) -> None"
+signature = "drop(kind: str) -> num"
 doc = """
 Put what you carry of `kind` into the adjacent building or site with the
-most room for it. A printer never takes a drop, but of "waste", which
-goes into any building with room for it, any team's.
+most room for it, any team's, the lower id among equals. A printer never
+takes a drop, but of "waste", which goes into any building with room for
+it.
+
+The store is chosen as the action begins and filled as it completes.
+Returns the amount put: 0 if the store was filled meanwhile.
 
 Raises ValueError if nothing adjacent has room, or you carry none."""
 

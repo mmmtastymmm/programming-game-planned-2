@@ -3,7 +3,13 @@
 Every action builtin raises ValueError when it cannot start: the tile is
 taken, nothing is adjacent, the bot is already busy. Each function here
 tries the action and returns True if it ran, False if it could not, so a
-program can write `if not try_pick("ore"): ...` instead of a try block.
+program can write `if not try_move("n"): ...` instead of a try block.
+
+try_pick and try_drop say more: whether anything moved. A pick takes
+what its source holds when the action completes, and a drop puts what
+its store then has room for; each returns the amount, which is nothing
+if another bot emptied the source or filled the store while the action
+ran. Both are False then too, though the action ran and took its ticks.
 
 A failed action does nothing and costs no game time, so a loop that keeps
 failing spins through its budget: wait a tick (`wait(1)`) when there is
@@ -32,10 +38,9 @@ def try_move_to(x: int, y: int) -> bool:
 def try_pick(kind: str) -> bool:
     """Pick up kind from beside the bot: "ore" from a deposit or a depot,
     "earth" from a depot, "waste" from a building that holds some or off
-    the ground."""
+    the ground. True if the bot took any."""
     try:
-        pick(kind)
-        return True
+        return pick(kind) > 0
     except ValueError:
         return False
 
@@ -113,10 +118,10 @@ def try_unpipe(x: int, y: int) -> bool:
 
 
 def try_drop(kind: str) -> bool:
-    """Drop kind into an adjacent building or site with room for it."""
+    """Drop kind into an adjacent building or site with room for it. True
+    if the bot put any."""
     try:
-        drop(kind)
-        return True
+        return drop(kind) > 0
     except ValueError:
         return False
 
