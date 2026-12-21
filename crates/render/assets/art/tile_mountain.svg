@@ -1,23 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- mountain/rubble: twin peaks, sun-lit west faces, shaded east faces -->
-  <rect width="64" height="64" fill="#565a63"/>
-  <!-- back peak -->
-  <path d="M44 10 L26 58 L44 58 Z" fill="#7d818c"/>
-  <path d="M44 10 L44 58 L60 58 Z" fill="#4a4e57"/>
-  <!-- front peak -->
-  <path d="M20 18 L6 56 L20 56 Z" fill="#888c97"/>
-  <path d="M20 18 L20 56 L34 56 Z" fill="#50545e"/>
-  <!-- snow caps -->
-  <path d="M44 10 L40 21 L44 24 L48 21 Z" fill="#b9bdc7"/>
-  <path d="M20 18 L17 27 L20 29 L23 27 Z" fill="#aeb2bc"/>
-  <!-- scattered stones on the flats -->
-  <g fill="#666a74">
-    <circle cx="10" cy="12" r="1.8"/>
-    <circle cx="56" cy="30" r="1.6"/>
-    <circle cx="30" cy="8" r="1.4"/>
+  <!-- Basalt/granite mesa summit: sculpted mid-dark stone facets balanced for sunlit daylight -->
+  <defs>
+    <linearGradient id="m-top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5d6472"/>
+      <stop offset="55%" stop-color="#4d5461"/>
+      <stop offset="100%" stop-color="#3e444f"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#m-top)"/>
+  <!-- Sculpted angular basalt shelves -->
+  <polygon points="6,12 28,6 44,18 32,36 10,30" fill="#636b7a"/>
+  <polygon points="28,6 56,10 58,32 44,18" fill="#49505c"/>
+  <polygon points="10,30 32,36 26,56 8,52" fill="#575e6c"/>
+  <polygon points="32,36 58,32 56,56 26,56" fill="#404652"/>
+  <!-- Sunlit ridge highlights -->
+  <g stroke="#7d8696" stroke-width="1.35" stroke-linecap="round" fill="none" opacity="0.78">
+    <polyline points="8,29 10,13 28,7"/>
+    <polyline points="12,31 32,36 44,19"/>
+    <line x1="27" y1="54" x2="32" y2="37"/>
   </g>
-  <g fill="#4d515a">
-    <ellipse cx="52" cy="60" rx="3" ry="1.6"/>
-    <ellipse cx="12" cy="61" rx="2.4" ry="1.4"/>
+  <!-- Crisp shadow crevices -->
+  <g stroke="#2a2e37" stroke-width="1.35" stroke-linecap="round" fill="none" opacity="0.82">
+    <polyline points="28,7 44,18 57,31"/>
+    <polyline points="10,30 32,36 57,32"/>
+    <line x1="32" y1="36" x2="26" y2="56"/>
+  </g>
+  <!-- Subtle lichen / moss specks tying rock into the highland meadow -->
+  <g fill="#4c6645" opacity="0.58">
+    <ellipse cx="16" cy="20" rx="3.2" ry="1.8"/>
+    <ellipse cx="47" cy="46" rx="2.8" ry="1.6"/>
   </g>
 </svg>

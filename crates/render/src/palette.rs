@@ -13,7 +13,7 @@ use sim::world::Model;
 use sim::{TeamId, TilePos};
 use std::collections::HashMap;
 
-pub const CLEAR: Color = Color::srgb(0.05, 0.06, 0.09);
+pub const CLEAR: Color = Color::srgb(0.06, 0.08, 0.11);
 /// Half-extent of a bot's cube.
 pub const BOT_HALF: f32 = 0.35;
 /// How far a rock tile's summit stands above its ground.
@@ -166,7 +166,7 @@ pub const WASTE_COLOR: Color = Color::srgb(0.36, 0.32, 0.04);
 /// The water sheet's color (Q65), and what it is in the murkiest water
 /// there is (Q69): waste's own color gone dark, and nearly opaque, so
 /// that the bed of a fouled lake is lost under it.
-pub const WATER_COLOR: Color = Color::srgba(0.2, 0.5, 0.85, 0.6);
+pub const WATER_COLOR: Color = Color::srgba(0.28, 0.74, 0.94, 0.58);
 pub const MURK_COLOR: Color = Color::srgba(0.24, 0.17, 0.03, 0.94);
 
 /// The haze over a tile whose smog would harm a bot (Q70): a foul
@@ -231,6 +231,191 @@ pub fn haze_drift(now: f32) -> Vec2 {
     Vec2::new((now * 0.045).fract(), (now * 0.028).fract())
 }
 
+/// How far the water's caustic ripples have drifted across a tile `now`
+/// seconds in: smooth continuous flow, repeating cleanly every tile.
+pub fn water_drift(now: f32) -> Vec2 {
+    Vec2::new((now * 0.065).fract(), (now * 0.042).fract())
+}
+
+/// How far the fog-of-war cloud banks have drifted `now` seconds in: slow,
+/// serene mist gliding across unexplored tiles.
+pub fn fog_drift(now: f32) -> Vec2 {
+    Vec2::new((now * 0.011).fract(), (now * 0.007).fract())
+}
+
+/// A seamless 256x256 stylized fog-of-war cloud-bank texture for unexplored
+/// tiles (`FogCover`): periodic domain-warped multi-octave mist in cool
+/// slate-blue tones so unexplored map tiles read clearly against both the
+/// pitch-dark off-map void and explored/remembered terrain.
+fn fog_of_war_image() -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    const SIZE: u32 = 256;
+
+    // Deterministic periodic value noise on an integer `period x period` torus.
+    let hash = |ix: i32, iy: i32, seed: u32| -> f32 {
+        let mut h = (ix as u32)
+            .wrapping_mul(374_761_393)
+            .wrapping_add((iy as u32).wrapping_mul(668_265_263))
+            .wrapping_add(seed.wrapping_mul(1_442_695_041));
+        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+        ((h ^ (h >> 16)) & 0xFFFF) as f32 / 65535.0
+    };
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let periodic_noise = |u: f32, v: f32, period: i32, seed: u32| -> f32 {
+        let x = u.rem_euclid(1.0) * period as f32;
+        let y = v.rem_euclid(1.0) * period as f32;
+        let x0 = x.floor() as i32;
+        let y0 = y.floor() as i32;
+        let tx = smooth(x - x0 as f32);
+        let ty = smooth(y - y0 as f32);
+        let x1 = (x0 + 1).rem_euclid(period);
+        let y1 = (y0 + 1).rem_euclid(period);
+        let x0 = x0.rem_euclid(period);
+        let y0 = y0.rem_euclid(period);
+        let n00 = hash(x0, y0, seed);
+        let n10 = hash(x1, y0, seed);
+        let n01 = hash(x0, y1, seed);
+        let n11 = hash(x1, y1, seed);
+        let nx0 = n00 + (n10 - n00) * tx;
+        let nx1 = n01 + (n11 - n01) * tx;
+        nx0 + (nx1 - nx0) * ty
+    };
+    let fbm = |u: f32, v: f32, seed: u32| -> f32 {
+        0.50 * periodic_noise(u, v, 3, seed)
+            + 0.28 * periodic_noise(u, v, 6, seed + 17)
+            + 0.14 * periodic_noise(u, v, 12, seed + 37)
+            + 0.08 * periodic_noise(u, v, 24, seed + 71)
+    };
+
+    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        let v = y as f32 / SIZE as f32;
+        for x in 0..SIZE {
+            let u = x as f32 / SIZE as f32;
+            // Domain warp for soft billowing cloud swirls.
+            let wx = fbm(u + 0.13, v + 0.29, 11) - 0.5;
+            let wy = fbm(u + 0.61, v + 0.43, 29) - 0.5;
+            let cloud = fbm(u + 0.18 * wx, v + 0.18 * wy, 53);
+            // Soft S-curve for billowy cloud puffs over misty slate troughs.
+            let t = ((cloud - 0.22) / 0.58).clamp(0.0, 1.0);
+            let billow = smooth(t);
+            let wisp = (billow * billow).clamp(0.0, 1.0);
+            // Cool dusky slate-blue troughs (#1c2736) to soft misty cloud tops (#4c627b).
+            let r = ((0.11 + 0.19 * billow + 0.05 * wisp) * 255.0).round() as u8;
+            let g = ((0.15 + 0.23 * billow + 0.06 * wisp) * 255.0).round() as u8;
+            let b = ((0.21 + 0.26 * billow + 0.07 * wisp) * 255.0).round() as u8;
+            data.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    let mut image = Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// A seamless toroidal Voronoi caustic texture (128x128): crisp interlocking
+/// sunlit cellular caustic webs over deeper crystal-teal troughs, wrapping
+/// mathematically across `[0, 1)` so adjacent tiles of a lake or river flow as
+/// one continuous surface. Tinted by `WATER_COLOR` (clean) or `murk_color`
+/// (dirty).
+fn water_surface_image() -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    const SIZE: u32 = 128;
+    // Fourteen well-spaced deterministic Voronoi seeds on the unit torus.
+    const SEEDS: [(f32, f32); 14] = [
+        (0.08, 0.14),
+        (0.36, 0.09),
+        (0.67, 0.16),
+        (0.91, 0.24),
+        (0.21, 0.37),
+        (0.51, 0.34),
+        (0.79, 0.44),
+        (0.06, 0.58),
+        (0.33, 0.62),
+        (0.60, 0.59),
+        (0.88, 0.69),
+        (0.17, 0.85),
+        (0.47, 0.87),
+        (0.74, 0.89),
+    ];
+    let voronoi_ridge = |u: f32, v: f32, shift_x: f32, shift_y: f32, width: f32| -> f32 {
+        let mut d1 = f32::MAX;
+        let mut d2 = f32::MAX;
+        for (sx, sy) in SEEDS {
+            let mut dx = (u - (sx + shift_x).rem_euclid(1.0)).abs();
+            if dx > 0.5 {
+                dx = 1.0 - dx;
+            }
+            let mut dy = (v - (sy + shift_y).rem_euclid(1.0)).abs();
+            if dy > 0.5 {
+                dy = 1.0 - dy;
+            }
+            let d = (dx * dx + dy * dy).sqrt();
+            if d < d1 {
+                d2 = d1;
+                d1 = d;
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+        let edge = (d2 - d1).max(0.0);
+        (1.0 - (edge / width).min(1.0)).powi(2)
+    };
+    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        let v = y as f32 / SIZE as f32;
+        for x in 0..SIZE {
+            let u = x as f32 / SIZE as f32;
+            // Gentle 1-periodic domain warp so caustic webs undulate like
+            // liquid ripples instead of straight-edged geometric polygons.
+            let tau = std::f32::consts::TAU;
+            let wu = (u + 0.032 * (tau * v).sin() + 0.018 * (tau * (u + v)).cos()).rem_euclid(1.0);
+            let wv = (v + 0.032 * (tau * u).cos() - 0.018 * (tau * (u - v)).sin()).rem_euclid(1.0);
+            let primary = voronoi_ridge(wu, wv, 0.0, 0.0, 0.048);
+            let secondary = voronoi_ridge(wu, wv, 0.37, 0.53, 0.040);
+            let caustic = (primary + 0.36 * secondary).clamp(0.0, 1.0);
+            // Bright sunlit turquoise troughs vs. sparkling aqua-white webs.
+            let r = ((0.54 + 0.46 * caustic) * 255.0).round() as u8;
+            let g = ((0.80 + 0.20 * caustic) * 255.0).round() as u8;
+            let b = ((0.92 + 0.08 * caustic) * 255.0).round() as u8;
+            // Clearer inside cells so the sunlit pebbled riverbed peeks through;
+            // denser along luminous sunlit caustic ridges.
+            let a = ((0.66 + 0.34 * caustic) * 255.0).round() as u8;
+            data.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    let mut image = Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
 /// The haze over a tile (Q70): flat layers a tile wide, one over
 /// another about the origin ([`HAZE_LAYERS`]), each turned a quarter
 /// from the last so that their wisps cross, the lowest first so that
@@ -263,9 +448,9 @@ pub const TINT_SIDE: f32 = 0.96;
 /// straight mix of blue and brown is a grey that reads as shade and not
 /// as dirt, and a bright green on the way is the grass's.
 const MURKS: [Color; 3] = [
-    Color::srgba(0.2, 0.46, 0.62, 0.68),
-    Color::srgba(0.15, 0.31, 0.34, 0.78),
-    Color::srgba(0.2, 0.22, 0.1, 0.87),
+    Color::srgba(0.18, 0.48, 0.64, 0.72),
+    Color::srgba(0.16, 0.33, 0.36, 0.80),
+    Color::srgba(0.21, 0.23, 0.11, 0.88),
 ];
 
 /// The sheet's color at a murk (`crate::waste::murk`): clean water at
@@ -323,124 +508,6 @@ fn hatch_image() -> Image {
     )
 }
 
-/// The mark over a flat bot and a dark building (`docs/07`, Power): a
-/// bolt struck through, drawn here so it needs no art file. Its pixels are
-/// fully there or not at all, so the material masks instead of blending.
-fn bolt_image() -> Image {
-    const SIZE: u32 = 32;
-    // Distance from a point to a segment, for strokes of a given width.
-    let near = |p: Vec2, a: Vec2, b: Vec2| -> f32 {
-        let ab = b - a;
-        let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-        (p - (a + ab * t)).length()
-    };
-    let bolt = [
-        (Vec2::new(20.0, 2.0), Vec2::new(10.0, 16.0)),
-        (Vec2::new(10.0, 16.0), Vec2::new(18.0, 15.0)),
-        (Vec2::new(18.0, 15.0), Vec2::new(11.0, 30.0)),
-    ];
-    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-            let strike = near(p, Vec2::new(4.0, 27.0), Vec2::new(28.0, 5.0)) < 1.7;
-            let on_bolt = bolt.iter().any(|(a, b)| near(p, *a, *b) < 2.8);
-            data.extend_from_slice(if strike {
-                &[235, 50, 40, 255]
-            } else if on_bolt {
-                &[255, 214, 40, 255]
-            } else {
-                &[0, 0, 0, 0]
-            });
-        }
-    }
-    Image::new(
-        bevy::render::render_resource::Extent3d {
-            width: SIZE,
-            height: SIZE,
-            depth_or_array_layers: 1,
-        },
-        bevy::render::render_resource::TextureDimension::D2,
-        data,
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
-
-/// The mark over a flooded machine (`docs/07`; Q65): three waves, drawn
-/// here as the bolt is, with pixels that are fully there or not at all.
-fn flood_image() -> Image {
-    const SIZE: u32 = 32;
-    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let inside = (3.0..29.0).contains(&px);
-            let wave = [9.0f32, 16.0, 23.0]
-                .iter()
-                .any(|mid| (py - (mid + 2.4 * (px * 0.55).sin())).abs() < 1.7);
-            data.extend_from_slice(if inside && wave {
-                &[70, 170, 255, 255]
-            } else {
-                &[0, 0, 0, 0]
-            });
-        }
-    }
-    Image::new(
-        bevy::render::render_resource::Extent3d {
-            width: SIZE,
-            height: SIZE,
-            depth_or_array_layers: 1,
-        },
-        bevy::render::render_resource::TextureDimension::D2,
-        data,
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
-
-/// The mark over a dry building (`docs/07`; Q67): a drop of water struck
-/// through, as the bolt is over a dark one, drawn here with pixels that
-/// are fully there or not at all.
-fn dry_image() -> Image {
-    const SIZE: u32 = 32;
-    let near = |p: Vec2, a: Vec2, b: Vec2| -> f32 {
-        let ab = b - a;
-        let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-        (p - (a + ab * t)).length()
-    };
-    // The drop: a round belly, and above it sides that close to a point.
-    let (belly, radius, tip) = (Vec2::new(16.0, 19.5), 8.0, 3.0);
-    let mut data = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-            let strike = near(p, Vec2::new(4.0, 27.0), Vec2::new(28.0, 5.0)) < 1.7;
-            let in_belly = (p - belly).length() < radius;
-            let in_point = (tip..belly.y).contains(&p.y)
-                && (p.x - belly.x).abs() < radius * (p.y - tip) / (belly.y - tip);
-            data.extend_from_slice(if strike {
-                &[235, 50, 40, 255]
-            } else if in_belly || in_point {
-                &[70, 170, 255, 255]
-            } else {
-                &[0, 0, 0, 0]
-            });
-        }
-    }
-    Image::new(
-        bevy::render::render_resource::Extent3d {
-            width: SIZE,
-            height: SIZE,
-            depth_or_array_layers: 1,
-        },
-        bevy::render::render_resource::TextureDimension::D2,
-        data,
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
-
 /// A mark drawn here, pixel by pixel, each fully there or not at all: 32
 /// to a side, `pixel` giving the color at a pixel's middle.
 fn glyph(pixel: impl Fn(Vec2) -> [u8; 4]) -> Image {
@@ -462,63 +529,6 @@ fn glyph(pixel: impl Fn(Vec2) -> [u8; 4]) -> Image {
         bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     )
-}
-
-/// Waste as a mark shows it: its color, lit as a mark is.
-const MARK_WASTE: [u8; 4] = [214, 168, 40, 255];
-
-/// The mark over a clogged building (`docs/07`; Q69): a bin heaped over
-/// its brim with waste, struck through as the bolt and the drop are over
-/// a dark building and a dry one — it is stopped as they are.
-fn clog_image() -> Image {
-    glyph(|p| {
-        let ab = Vec2::new(28.0, 5.0) - Vec2::new(4.0, 27.0);
-        let t = ((p - Vec2::new(4.0, 27.0)).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
-        let strike = (p - (Vec2::new(4.0, 27.0) + ab * t)).length() < 1.7;
-        // The bin: two walls and a floor, open at the top.
-        let within = (14.0..28.0).contains(&p.y);
-        let wall = within && ((6.0..9.0).contains(&p.x) || (23.0..26.0).contains(&p.x));
-        let floor = (25.0..28.0).contains(&p.y) && (6.0..26.0).contains(&p.x);
-        // What it holds, and the heap of it standing over the brim and
-        // wider than the bin.
-        let held = within && (9.0..23.0).contains(&p.x);
-        let over = ((p.x - 16.0) / 11.0).powi(2) + ((p.y - 14.0) / 9.0).powi(2) < 1.0;
-        let heap = p.y < 14.0 && over;
-        if strike {
-            [235, 50, 40, 255]
-        } else if wall || floor {
-            [205, 210, 220, 255]
-        } else if held || heap {
-            MARK_WASTE
-        } else {
-            [0, 0, 0, 0]
-        }
-    })
-}
-
-/// The mark over a fouled building (`docs/07`; Q69): the dry mark's drop
-/// with waste settled in it and flecks of it above, and not struck
-/// through — the building has its water, and the water is dirty.
-fn foul_image() -> Image {
-    glyph(|p| {
-        let (belly, radius, tip) = (Vec2::new(16.0, 19.5), 9.0, 2.0);
-        let in_belly = (p - belly).length() < radius;
-        let in_point = (tip..belly.y).contains(&p.y)
-            && (p.x - belly.x).abs() < radius * (p.y - tip) / (belly.y - tip);
-        // Dirt settled in its belly, under a ragged line, and flecks of
-        // it in the water over that.
-        let settled = p.y > 21.0 + 1.6 * (p.x * 0.9).sin();
-        let fleck = [(13.0, 16.5), (18.5, 18.0), (16.0, 11.0)]
-            .iter()
-            .any(|(x, y)| (p - Vec2::new(*x, *y)).length() < 1.7);
-        if !(in_belly || in_point) {
-            [0, 0, 0, 0]
-        } else if settled || fleck {
-            MARK_WASTE
-        } else {
-            [70, 170, 255, 255]
-        }
-    })
 }
 
 /// A mark's quad (`docs/07`): a square set off from where every mark of
@@ -957,7 +967,7 @@ pub fn block_mesh(height: f32) -> Mesh {
     const SIDE: [f32; 4] = [0.5, 0.0, 1.0, 1.0];
     const EDGE: [f32; 4] = [0.51, 0.45, 0.53, 0.55];
     box_with_face_uvs(
-        Vec3::new(0.48, block_y_off(height), 0.48),
+        Vec3::new(0.495, block_y_off(height), 0.495),
         [SIDE, SIDE, SIDE, SIDE, TOP, EDGE],
     )
 }
@@ -977,6 +987,10 @@ pub struct Palette {
     pub crate_box: Handle<Mesh>,
     pub site_cube: Handle<Mesh>,
     pub cover_quad: Handle<Mesh>,
+    /// 4x4 macro-tiled fog-of-war cover meshes so billowy unexplored cloud
+    /// banks span four tiles seamlessly while subtle 0.494 slab seams still
+    /// show the unexplored tile grid.
+    pub cover_slices: Vec<Handle<Mesh>>,
     pub mark_quad: Handle<Mesh>,
     /// Copies of `mark_quad` for the see-through layers drawn over paint:
     /// a clear plan's hatch, and the hover and selection markers. Bevy
@@ -999,6 +1013,10 @@ pub struct Palette {
     /// A unit cube, scaled into each segment of a bot's number (Q46), a
     /// pylon's line, a lamp and a charger's gauge (Q62).
     pub segment: Handle<Mesh>,
+    /// Shared architectural hardware: cylindrical bezel/collar/cap primitive
+    /// (radius 0.5, height 1.0) scaled into lamp housings, flanges, footings
+    /// and insulator collars.
+    pub unit_cylinder: Handle<Mesh>,
     /// A wire on its tile (Q62): the short bar across the centre, and the
     /// line from the centre to an edge, turned toward each neighbour.
     pub wire_node: Handle<Mesh>,
@@ -1067,6 +1085,11 @@ pub struct Palette {
     /// over paint, plans and markers, so a mesh of its own
     /// (`crates/render/CLAUDE.md`).
     pub water_sheet: Handle<Mesh>,
+    /// Crisp alpha-tested shoreline foam quad laid on wet tiles that border
+    /// dry ground (`AlphaMode::Mask`, so it sits in the opaque pass and never
+    /// conflicts with translucent sheets).
+    pub water_foam_quad: Handle<Mesh>,
+    pub water_foam_mats: Vec<Handle<StandardMaterial>>,
     /// The sheet dirty water is drawn as (Q69), a copy for each murk
     /// past clean: a murky sheet and a clean one can lie one over the
     /// other on the screen, where a pond stands above another, and two
@@ -1163,6 +1186,9 @@ pub struct Palette {
     /// The neutral body of a solar panel's foot, a charger and a pylon,
     /// and the panel's plate (Q62). Their team is their lamp.
     pub neutral_mat: Handle<StandardMaterial>,
+    pub trim_dark_mat: Handle<StandardMaterial>,
+    pub charger_mat: Handle<StandardMaterial>,
+    pub aqueduct_mat: Handle<StandardMaterial>,
     pub panel_mat: Handle<StandardMaterial>,
     /// A charger's gauge, behind and filled; and a charge bar's fill.
     pub gauge_bg_mat: Handle<StandardMaterial>,
@@ -1343,15 +1369,44 @@ impl Palette {
                 )
             })
             .collect();
+        let water_surface = assets.add(water_surface_image());
+        let fog_of_war = assets.add(fog_of_war_image());
+        let water_foam_mats = (0..16)
+            .map(|mask| {
+                let tex: Handle<Image> = assets.load(format!("textures/water_foam_{mask}.png"));
+                materials.add(StandardMaterial {
+                    base_color: Color::srgb(0.92, 0.98, 1.0),
+                    base_color_texture: Some(tex.clone()),
+                    alpha_mode: AlphaMode::Mask(0.42),
+                    emissive: LinearRgba::new(0.08, 0.16, 0.20, 1.0),
+                    emissive_texture: Some(tex),
+                    perceptual_roughness: 0.40,
+                    ..default()
+                })
+            })
+            .collect();
+        let cover_slices = (0..16)
+            .map(|idx| {
+                let col = (idx % 4) as f32;
+                let row = (idx / 4) as f32;
+                let top = [col / 4.0, row / 4.0, (col + 1.0) / 4.0, (row + 1.0) / 4.0];
+                let edge = [top[0], top[1], top[0] + 0.01, top[1] + 0.01];
+                meshes.add(box_with_face_uvs(
+                    Vec3::new(0.494, 0.01, 0.494),
+                    [edge, edge, edge, edge, top, edge],
+                ))
+            })
+            .collect();
         Palette {
-            tile_slab: meshes.add(textured_slab_mesh(Vec3::new(0.48, SLAB_HALF, 0.48))),
+            tile_slab: meshes.add(textured_slab_mesh(Vec3::new(0.495, SLAB_HALF, 0.495))),
             rock_block: meshes.add(block_mesh(ROCK_HEIGHT)),
             bot_cube: meshes.add(atlas_box_mesh(body_half(Model::Bot))),
             printer_box: meshes.add(atlas_box_mesh(body_half(Model::Printer))),
             paper_sheet: meshes.add(Cuboid::new(0.36, 0.26, 0.02)),
             crate_box: meshes.add(textured_slab_mesh(body_half(Model::Depot))),
             site_cube: meshes.add(Cuboid::from_size(2.0 * body_half(Model::Site))),
-            cover_quad: meshes.add(Cuboid::new(1.0, 0.02, 1.0)),
+            cover_quad: meshes.add(Cuboid::new(0.988, 0.02, 0.988)),
+            cover_slices,
             mark_quad: meshes.add(Cuboid::new(0.9, 2.0 * MARK_HALF, 0.9)),
             hatch_quad: meshes.add(Cuboid::new(0.9, 2.0 * MARK_HALF, 0.9)),
             hover_quad: meshes.add(Cuboid::new(0.9, 2.0 * MARK_HALF, 0.9)),
@@ -1363,6 +1418,7 @@ impl Palette {
             lens_barrel: meshes.add(Cylinder::new(LENS_BARREL_RADIUS, LENS_BARREL_LEN)),
             lens_glass: meshes.add(Cylinder::new(LENS_GLASS_RADIUS, LENS_GLASS_LEN)),
             segment: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
+            unit_cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
             wire_node: meshes.add(Cuboid::new(0.26, 0.012, 0.1)),
             wire_line: meshes.add(Cuboid::new(WIRE_WIDTH, 0.012, 0.5)),
             wire_plan_bar: meshes.add(Cuboid::new(0.7, 0.012, 0.14)),
@@ -1401,6 +1457,8 @@ impl Palette {
             dry_quad: meshes.add(mark_mesh(Mark::Dry)),
             flood_quad: meshes.add(mark_mesh(Mark::Flooded)),
             water_sheet: meshes.add(Cuboid::new(1.0, 0.012, 1.0)),
+            water_foam_quad: meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
+            water_foam_mats,
             murk_sheets: (0..MURK_STEPS)
                 .map(|_| meshes.add(Cuboid::new(1.0, 0.012, 1.0)))
                 .collect(),
@@ -1417,11 +1475,11 @@ impl Palette {
             tint_quads: (0..QUADS)
                 .map(|_| meshes.add(Plane3d::default().mesh().size(TINT_SIDE, TINT_SIDE)))
                 .collect(),
-            ground_mat: tex(materials, ground_frames[0].clone(), 0.95),
+            ground_mat: tex(materials, ground_frames[0].clone(), 0.92),
             damp_mat: {
-                let mut m = StandardMaterial::from(Color::srgb(0.55, 0.6, 0.7));
-                m.base_color_texture = Some(ground_frames[0].clone());
-                m.perceptual_roughness = 0.6;
+                let mut m = StandardMaterial::from(Color::srgb(0.86, 0.90, 0.94));
+                m.base_color_texture = Some(assets.load("textures/tile_riverbed.png"));
+                m.perceptual_roughness = 0.42;
                 materials.add(m)
             },
             ground_frames,
@@ -1466,9 +1524,25 @@ impl Palette {
                 perceptual_roughness: 0.9,
                 ..default()
             }),
-            crate_mat: tex(materials, assets.load("textures/crate.png"), 0.9),
-            site_mat: plain(materials, Color::srgba(0.85, 0.95, 1.0, 0.45), false),
-            unknown_mat: plain(materials, Color::srgb(0.008, 0.008, 0.016), true),
+            crate_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(assets.load("textures/crate.png")),
+                metallic: 0.3,
+                perceptual_roughness: 0.55,
+                ..default()
+            }),
+            site_mat: materials.add(StandardMaterial {
+                base_color: Color::srgba(0.88, 0.96, 1.0, 0.62),
+                base_color_texture: Some(assets.load("textures/site_blueprint.png")),
+                alpha_mode: AlphaMode::Blend,
+                emissive: LinearRgba::new(0.08, 0.22, 0.34, 1.0),
+                perceptual_roughness: 0.35,
+                ..default()
+            }),
+            unknown_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(fog_of_war),
+                unlit: true,
+                ..default()
+            }),
             paint_mats,
             overlay_mat: materials.add(StandardMaterial {
                 base_color: Color::srgb(0.95, 0.95, 0.9),
@@ -1487,72 +1561,97 @@ impl Palette {
             bar_bg_mat: plain(materials, Color::srgb(0.05, 0.05, 0.06), true),
             bar_fill_mat: plain(materials, Color::srgb(0.9, 0.2, 0.15), true),
             neutral_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.6, 0.62, 0.66),
-                metallic: 0.2,
-                perceptual_roughness: 0.7,
+                base_color_texture: Some(assets.load("textures/machine_metal.png")),
+                metallic: 0.35,
+                perceptual_roughness: 0.52,
+                ..default()
+            }),
+            trim_dark_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.14, 0.17, 0.22),
+                metallic: 0.55,
+                perceptual_roughness: 0.38,
+                ..default()
+            }),
+            charger_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(assets.load("textures/charger_body.png")),
+                metallic: 0.3,
+                perceptual_roughness: 0.48,
+                ..default()
+            }),
+            aqueduct_mat: materials.add(StandardMaterial {
+                base_color_texture: Some(assets.load("textures/concrete_arch.png")),
+                metallic: 0.05,
+                perceptual_roughness: 0.85,
                 ..default()
             }),
             panel_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.07, 0.13, 0.32),
-                metallic: 0.6,
-                perceptual_roughness: 0.25,
+                base_color_texture: Some(assets.load("textures/solar_panel.png")),
+                metallic: 0.5,
+                perceptual_roughness: 0.22,
                 ..default()
             }),
             gauge_bg_mat: plain(materials, Color::srgb(0.05, 0.05, 0.06), true),
             gauge_fill_mat: plain(materials, Color::srgb(0.95, 0.85, 0.25), true),
             charge_fill_mat: plain(materials, Color::srgb(0.95, 0.8, 0.2), true),
             earth_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.36, 0.28, 0.2),
+                base_color_texture: Some(assets.load("textures/tile_earth.png")),
                 perceptual_roughness: 0.95,
                 ..default()
             }),
             water_mat: materials.add(StandardMaterial {
                 base_color: WATER_COLOR,
+                base_color_texture: Some(water_surface.clone()),
+                emissive: LinearRgba::new(0.14, 0.40, 0.52, 1.0),
+                emissive_texture: Some(water_surface.clone()),
                 alpha_mode: AlphaMode::Blend,
-                perceptual_roughness: 0.15,
+                metallic: 0.12,
+                reflectance: 0.85,
+                perceptual_roughness: 0.08,
                 ..default()
             }),
             murk_mats: (1..=MURK_STEPS)
                 .map(|step| {
                     materials.add(StandardMaterial {
                         base_color: murk_color(step),
+                        base_color_texture: Some(water_surface.clone()),
                         alpha_mode: AlphaMode::Blend,
                         // Dirt takes the shine off it, too.
-                        perceptual_roughness: 0.15 + 0.6 * f32::from(step) / f32::from(MURK_STEPS),
+                        perceptual_roughness: 0.12 + 0.65 * f32::from(step) / f32::from(MURK_STEPS),
                         ..default()
                     })
                 })
                 .collect(),
             waste_mat: materials.add(StandardMaterial {
-                base_color: WASTE_COLOR,
-                perceptual_roughness: 0.95,
+                base_color_texture: Some(assets.load("textures/waste_surface.png")),
+                perceptual_roughness: 0.92,
                 ..default()
             }),
             landfill_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.2, 0.19, 0.18),
-                perceptual_roughness: 0.9,
+                base_color_texture: Some(assets.load("textures/landfill_wall.png")),
+                perceptual_roughness: 0.85,
                 ..default()
             }),
             composter_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.16, 0.4, 0.17),
-                perceptual_roughness: 0.8,
+                base_color_texture: Some(assets.load("textures/composter_slat.png")),
+                metallic: 0.15,
+                perceptual_roughness: 0.65,
                 ..default()
             }),
             furnace_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.45, 0.17, 0.11),
-                perceptual_roughness: 0.9,
+                base_color_texture: Some(assets.load("textures/incinerator_brick.png")),
+                perceptual_roughness: 0.88,
                 ..default()
             }),
             filter_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.9, 0.93, 0.95),
-                metallic: 0.1,
-                perceptual_roughness: 0.4,
+                base_color_texture: Some(assets.load("textures/purifier_body.png")),
+                metallic: 0.15,
+                perceptual_roughness: 0.35,
                 ..default()
             }),
             ember_mat: plain(materials, Color::srgb(1.0, 0.4, 0.08), true),
             flame_mat: plain(materials, Color::srgb(1.0, 0.78, 0.2), true),
             clog_mat: materials.add(StandardMaterial {
-                base_color_texture: Some(assets.add(clog_image())),
+                base_color_texture: Some(assets.load("textures/mark_clog.png")),
                 alpha_mode: AlphaMode::Mask(0.5),
                 unlit: true,
                 double_sided: true,
@@ -1560,7 +1659,7 @@ impl Palette {
                 ..default()
             }),
             foul_mat: materials.add(StandardMaterial {
-                base_color_texture: Some(assets.add(foul_image())),
+                base_color_texture: Some(assets.load("textures/mark_foul.png")),
                 alpha_mode: AlphaMode::Mask(0.5),
                 unlit: true,
                 double_sided: true,
@@ -1568,8 +1667,9 @@ impl Palette {
                 ..default()
             }),
             spring_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.75, 1.0, 0.95),
-                unlit: true,
+                base_color: Color::srgb(0.65, 0.98, 0.96),
+                emissive: LinearRgba::new(0.45, 1.4, 1.35, 1.0),
+                perceptual_roughness: 0.2,
                 ..default()
             }),
             ground_plan_mat: materials.add(StandardMaterial {
@@ -1585,32 +1685,40 @@ impl Palette {
                 ..default()
             }),
             sink_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(1.0, 0.6, 0.15),
-                unlit: true,
+                base_color: Color::srgb(1.0, 0.58, 0.15),
+                emissive: LinearRgba::new(1.3, 0.55, 0.1, 1.0),
+                perceptual_roughness: 0.25,
                 ..default()
             }),
             flood_mat: materials.add(StandardMaterial {
-                base_color_texture: Some(assets.add(flood_image())),
+                base_color_texture: Some(assets.load("textures/mark_flood.png")),
                 alpha_mode: AlphaMode::Mask(0.5),
                 unlit: true,
                 double_sided: true,
                 cull_mode: None,
                 ..default()
             }),
-            pipe_mat: plain(materials, PIPE_COLOR, true),
+            pipe_mat: materials.add(StandardMaterial {
+                base_color: PIPE_COLOR,
+                base_color_texture: Some(water_surface.clone()),
+                emissive: LinearRgba::new(0.08, 0.28, 0.46, 1.0),
+                emissive_texture: Some(water_surface),
+                perceptual_roughness: 0.22,
+                ..default()
+            }),
             pipe_off_mat: plain(
                 materials,
                 (PIPE_COLOR.to_linear() * 0.3).with_alpha(1.0).into(),
                 true,
             ),
             tank_mat: materials.add(StandardMaterial {
-                base_color: Color::srgb(0.16, 0.18, 0.22),
-                metallic: 0.3,
-                perceptual_roughness: 0.6,
+                base_color_texture: Some(assets.load("textures/tank_body.png")),
+                metallic: 0.35,
+                perceptual_roughness: 0.45,
                 ..default()
             }),
             dry_mat: materials.add(StandardMaterial {
-                base_color_texture: Some(assets.add(dry_image())),
+                base_color_texture: Some(assets.load("textures/mark_dry.png")),
                 alpha_mode: AlphaMode::Mask(0.5),
                 unlit: true,
                 double_sided: true,
@@ -1618,7 +1726,7 @@ impl Palette {
                 ..default()
             }),
             bolt_mat: materials.add(StandardMaterial {
-                base_color_texture: Some(assets.add(bolt_image())),
+                base_color_texture: Some(assets.load("textures/mark_power.png")),
                 alpha_mode: AlphaMode::Mask(0.5),
                 unlit: true,
                 double_sided: true,
@@ -1683,7 +1791,7 @@ impl Palette {
     pub fn slope(&mut self, meshes: &mut Assets<Mesh>, lie: Lie) -> Handle<Mesh> {
         self.slopes
             .entry(lie)
-            .or_insert_with(|| meshes.add(lie::sheet(lie, (0.48, 0.48), 0.0)))
+            .or_insert_with(|| meshes.add(lie::sheet(lie, (0.495, 0.495), 0.0)))
             .clone()
     }
 
@@ -1694,7 +1802,7 @@ impl Palette {
             .entry((lie, level))
             .or_insert_with(|| {
                 let depth = f32::from(level) * LEVEL_RISE + 2.0 * SLAB_HALF;
-                meshes.add(lie::walls(lie, 0.48, depth))
+                meshes.add(lie::walls(lie, 0.495, depth))
             })
             .clone()
     }

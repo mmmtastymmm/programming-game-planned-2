@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Charger capacitor housing: brushed slate-alloy enclosure with cooling fins and high-voltage amber base trim -->
+  <defs>
+    <linearGradient id="ch-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6b788c"/>
+      <stop offset="70%" stop-color="#4e596b"/>
+      <stop offset="100%" stop-color="#3c4554"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#ch-base)"/>
+  <!-- Upper chamfered cap band -->
+  <rect width="64" height="8" fill="#8290a6"/>
+  <line x1="2" y1="8.5" x2="62" y2="8.5" stroke="#29313d" stroke-width="1.5"/>
+  <!-- Cooling louver slots flanking central gauge bay -->
+  <g fill="#212833" stroke="#151a22" stroke-width="0.8">
+    <rect x="6" y="15" width="12" height="4" rx="1.2"/>
+    <rect x="6" y="23" width="12" height="4" rx="1.2"/>
+    <rect x="6" y="31" width="12" height="4" rx="1.2"/>
+    <rect x="6" y="39" width="12" height="4" rx="1.2"/>
+    <rect x="46" y="15" width="12" height="4" rx="1.2"/>
+    <rect x="46" y="23" width="12" height="4" rx="1.2"/>
+    <rect x="46" y="31" width="12" height="4" rx="1.2"/>
+    <rect x="46" y="39" width="12" height="4" rx="1.2"/>
+  </g>
+  <!-- Central brushed plate -->
+  <rect x="21" y="13" width="22" height="33" rx="2" fill="#3a4352" stroke="#1d232d" stroke-width="1.4"/>
+  <!-- High-voltage amber hazard trim along bottom plinth -->
+  <rect x="2" y="51" width="60" height="10" fill="#232a35"/>
+  <g fill="#e5aa2b">
+    <polygon points="4,61 11,51 17,51 10,61"/>
+    <polygon points="18,61 25,51 31,51 24,61"/>
+    <polygon points="32,61 39,51 45,51 38,61"/>
+    <polygon points="46,61 53,51 59,51 52,61"/>
+  </g>
+  <rect x="1" y="1" width="62" height="62" fill="none" stroke="#1c222b" stroke-width="2"/>
+</svg>

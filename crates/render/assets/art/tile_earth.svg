@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Earth cliff & bank strata: rich warm-loam soil layers with subtle stones, seamless horizontally and vertically -->
+  <defs>
+    <linearGradient id="e-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6b5138"/>
+      <stop offset="50%" stop-color="#5a432d"/>
+      <stop offset="100%" stop-color="#483422"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#e-grad)"/>
+  <!-- Warm clay & silt strata -->
+  <path d="M0 10 Q16 14 32 10 Q48 6 64 10 L64 20 Q48 16 32 20 Q16 24 0 20 Z" fill="#6e5339" opacity="0.7"/>
+  <path d="M0 30 Q18 26 36 31 Q50 34 64 30 L64 41 Q50 45 36 41 Q18 36 0 41 Z" fill="#4f3a27" opacity="0.75"/>
+  <path d="M0 50 Q16 54 34 50 Q50 47 64 50 L64 60 Q50 57 34 60 Q16 63 0 60 Z" fill="#634a33" opacity="0.6"/>
+  <!-- Top overhang shadow line -->
+  <rect width="64" height="3.5" fill="#362719" opacity="0.55"/>
+  <!-- Embedded river pebbles & clay flecks -->
+  <g fill="#7d644b" opacity="0.72">
+    <ellipse cx="12" cy="17" rx="3.0" ry="1.8"/>
+    <ellipse cx="44" cy="26" rx="2.6" ry="1.5"/>
+    <ellipse cx="26" cy="46" rx="3.2" ry="1.7"/>
+    <ellipse cx="55" cy="54" rx="2.2" ry="1.4"/>
+  </g>
+  <g fill="#3d2c1d" opacity="0.65">
+    <ellipse cx="29" cy="14" rx="1.8" ry="1.1"/>
+    <ellipse cx="10" cy="39" rx="2.0" ry="1.2"/>
+    <ellipse cx="49" cy="42" rx="1.7" ry="1.0"/>
+  </g>
+</svg>

@@ -1,12 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- shoreline overlay for a water tile's NORTH edge (build.rs rotates it
-       onto whichever sides border land): shallow band, then foam at the
-       waterline -->
-  <!-- both layers start and end at the same height so bank runs tile
-       seamlessly across neighbors -->
-  <path d="M0 0 H64 V8 Q57 12 49 9 Q41 6 33 10 Q25 14 17 10 Q9 6 0 8 Z" fill="#2f6ab5"/>
-  <path d="M0 0 H64 V4 Q53 7.5 42 4.5 Q31 1.5 20 5 Q10 8 0 4 Z" fill="#cfe3f5"/>
-  <g stroke="#e9f3fc" stroke-width="1.6" stroke-linecap="round" fill="none">
+  <!-- Shoreline overlay for a water tile's NORTH edge: shallow alpine-teal shelf and crisp shoreline foam -->
+  <path d="M0 0 H64 V8 Q56 12 48 9 Q40 6 32 10 Q24 14 16 10 Q8 6 0 8 Z" fill="#328dc4"/>
+  <path d="M0 0 H64 V4 Q52 7 42 4.5 Q30 1.5 20 5 Q10 7.5 0 4 Z" fill="#d4eefc"/>
+  <g stroke="#eef8ff" stroke-width="1.5" stroke-linecap="round" fill="none">
     <path d="M8 6.5 Q12 8.5 16 7"/>
     <path d="M38 7 Q43 9 48 7.5"/>
   </g>

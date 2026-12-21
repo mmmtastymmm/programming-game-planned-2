@@ -22,7 +22,28 @@ use std::path::Path;
 const SIZE: u32 = 256;
 
 /// Plain single textures.
-const PLAIN: &[&str] = &["crate", "paper"];
+const PLAIN: &[&str] = &[
+    "crate",
+    "paper",
+    "tile_earth",
+    "tile_riverbed",
+    "waste_surface",
+    "solar_panel",
+    "machine_metal",
+    "charger_body",
+    "tank_body",
+    "concrete_arch",
+    "landfill_wall",
+    "composter_slat",
+    "incinerator_brick",
+    "purifier_body",
+    "site_blueprint",
+    "mark_power",
+    "mark_flood",
+    "mark_dry",
+    "mark_clog",
+    "mark_foul",
+];
 
 /// The fault mark (`docs/07`, Q34): three scribble frames composited onto
 /// the thought bubble, baked as `scribble_error_f{frame}.png`.
@@ -241,6 +262,28 @@ fn main() {
         }
         pair.save_png(out.join(format!("rock_atlas_{mask}.png")))
             .expect("save rock atlas");
+    }
+
+    // Shoreline foam overlay for wet tiles: transparent base with crisp
+    // scalloped foam rotated onto whichever NESW sides border dry ground.
+    let foam_edge = render(&read("water_foam_edge"), SIZE);
+    for mask in 0..16u32 {
+        let mut px = tiny_skia::Pixmap::new(SIZE, SIZE).expect("foam alloc");
+        for bit in 0..4 {
+            if mask & (1 << bit) == 0 {
+                let half = SIZE as f32 / 2.0;
+                px.draw_pixmap(
+                    0,
+                    0,
+                    foam_edge.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    tiny_skia::Transform::from_rotate_at(90.0 * bit as f32, half, half),
+                    None,
+                );
+            }
+        }
+        px.save_png(out.join(format!("water_foam_{mask}.png")))
+            .expect("save water foam png");
     }
 
     for (svg_prefix, out_prefix) in ATLASES {

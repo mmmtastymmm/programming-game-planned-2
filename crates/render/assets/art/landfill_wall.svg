@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Landfill containment pit: dark reinforced concrete liner with industrial hazard curbing -->
+  <defs>
+    <linearGradient id="lf-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3f434a"/>
+      <stop offset="100%" stop-color="#2b2e33"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#lf-base)"/>
+  <!-- Ribbed concrete liner seams -->
+  <g stroke="#1e2024" stroke-width="1.5">
+    <line x1="0" y1="22" x2="64" y2="22"/>
+    <line x1="0" y1="44" x2="64" y2="44"/>
+    <line x1="32" y1="0" x2="32" y2="64"/>
+  </g>
+  <!-- Top safety-curb caution stripes -->
+  <rect x="0" y="0" width="64" height="10" fill="#23262b"/>
+  <g fill="#d19a2e" opacity="0.88">
+    <polygon points="0,10 8,0 16,0 8,10"/>
+    <polygon points="18,10 26,0 34,0 26,10"/>
+    <polygon points="36,10 44,0 52,0 44,10"/>
+    <polygon points="54,10 62,0 64,0 64,10"/>
+  </g>
+  <rect x="1" y="1" width="62" height="62" fill="none" stroke="#181a1e" stroke-width="1.8"/>
+</svg>
