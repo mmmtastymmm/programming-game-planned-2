@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Incinerator kiln: refractory terracotta-charcoal firebrick courses banded in dark cast iron -->
+  <defs>
+    <linearGradient id="in-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#87422d"/>
+      <stop offset="65%" stop-color="#6e3222"/>
+      <stop offset="100%" stop-color="#522318"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#in-base)"/>
+  <!-- Firebrick mortar courses -->
+  <g stroke="#3b1b13" stroke-width="1.6">
+    <line x1="0" y1="12" x2="64" y2="12"/>
+    <line x1="0" y1="24" x2="64" y2="24"/>
+    <line x1="0" y1="36" x2="64" y2="36"/>
+    <line x1="0" y1="48" x2="64" y2="48"/>
+    <line x1="20" y1="0" x2="20" y2="12"/>
+    <line x1="46" y1="0" x2="46" y2="12"/>
+    <line x1="10" y1="12" x2="10" y2="24"/>
+    <line x1="34" y1="12" x2="34" y2="24"/>
+    <line x1="56" y1="12" x2="56" y2="24"/>
+    <line x1="22" y1="24" x2="22" y2="36"/>
+    <line x1="48" y1="24" x2="48" y2="36"/>
+    <line x1="12" y1="36" x2="12" y2="48"/>
+    <line x1="36" y1="36" x2="36" y2="48"/>
+    <line x1="24" y1="48" x2="24" y2="64"/>
+    <line x1="50" y1="48" x2="50" y2="64"/>
+  </g>
+  <!-- Subtle brick color variation -->
+  <rect x="21" y="1" width="24" height="10" fill="#944b34" opacity="0.5"/>
+  <rect x="11" y="13" width="22" height="10" fill="#5e2a1c" opacity="0.45"/>
+  <rect x="23" y="25" width="24" height="10" fill="#914731" opacity="0.4"/>
+  <rect x="37" y="37" width="26" height="10" fill="#59261a" opacity="0.45"/>
+  <!-- Cast-iron corner reinforcement bands -->
+  <rect x="0" y="0" width="5" height="64" fill="#2c313a"/>
+  <rect x="59" y="0" width="5" height="64" fill="#2c313a"/>
+  <rect x="0" y="0" width="64" height="4.5" fill="#2c313a"/>
+  <rect x="0" y="58" width="64" height="6" fill="#252930"/>
+  <!-- Iron bolts -->
+  <g fill="#5b6473">
+    <circle cx="2.5" cy="18" r="1.2"/>
+    <circle cx="2.5" cy="42" r="1.2"/>
+    <circle cx="61.5" cy="18" r="1.2"/>
+    <circle cx="61.5" cy="42" r="1.2"/>
+  </g>
+</svg>

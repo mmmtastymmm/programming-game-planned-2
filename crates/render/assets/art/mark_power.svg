@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Out-of-power / dark status mark: crisp struck-through lightning bolt in a dark-slate badge -->
+  <circle cx="32" cy="32" r="28" fill="#171d26" stroke="#e84a3c" stroke-width="4.5"/>
+  <polygon points="37,10 18,35 31,35 26,54 46,29 33,29" fill="#ffd447" stroke="#6b4e08" stroke-width="1.5" stroke-linejoin="round"/>
+  <line x1="12" y1="52" x2="52" y2="12" stroke="#e84a3c" stroke-width="5.5" stroke-linecap="round"/>
+</svg>

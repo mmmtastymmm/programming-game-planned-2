@@ -1,15 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- printer side: heat fins, team stripe. Image-left = front. -->
-  <rect width="64" height="64" fill="#2c3542"/>
-  <rect width="64" height="8" fill="#4a5668"/>
+  <!-- Printer left (-X): vertical heat-sink fins, team stripe & side beacon -->
+  <defs>
+    <linearGradient id="pl-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#364152"/>
+      <stop offset="100%" stop-color="#242c38"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#pl-body)"/>
+  <rect width="64" height="8" fill="#526075"/>
+  <line x1="2" y1="1.5" x2="62" y2="1.5" stroke="#74849c" stroke-width="1.2"/>
   <rect y="8" width="64" height="8" fill="#00ffff"/>
-  <rect y="16" width="64" height="2" fill="#00aaaa"/>
-  <g fill="#1c232c">
-    <rect x="17" y="26" width="6" height="30" rx="2"/>
-    <rect x="28" y="26" width="6" height="30" rx="2"/>
-    <rect x="39" y="26" width="6" height="30" rx="2"/>
-    <rect x="50" y="26" width="6" height="30" rx="2"/>
+  <rect y="16" width="64" height="2.5" fill="#00aaaa"/>
+  <!-- Recessed heat-sink bay -->
+  <rect x="16" y="23" width="43" height="35" rx="2.5" fill="#1d242f" stroke="#10151c" stroke-width="1.4"/>
+  <g fill="#11161e">
+    <rect x="20" y="27" width="6" height="27" rx="1.8"/>
+    <rect x="30" y="27" width="6" height="27" rx="1.8"/>
+    <rect x="40" y="27" width="6" height="27" rx="1.8"/>
+    <rect x="50" y="27" width="6" height="27" rx="1.8"/>
   </g>
-  <rect x="2" y="27" width="10" height="18" rx="3" fill="#ff00ff"/>
-  <rect x="1" y="1" width="62" height="62" fill="none" stroke="#0e1116" stroke-width="2"/>
+  <!-- Forward side marker lamp -->
+  <rect x="3" y="25" width="10" height="22" rx="2.5" fill="#131820" stroke="#0d1117" stroke-width="1.3"/>
+  <rect x="5" y="27.5" width="6" height="17" rx="1.5" fill="#ff00ff"/>
+  <rect x="1" y="1" width="62" height="62" fill="none" stroke="#11161d" stroke-width="2"/>
 </svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Delicate organic shoreline foam for a water tile's NORTH edge: bright shallow aqua shelf + slender scalloped seafoam crest -->
+  <path d="M0 0 H64 V3.8 Q56 5.4 48 3.6 Q40 2.0 32 4.4 Q23 6.0 15 3.6 Q7 2.0 0 3.8 Z" fill="#7ce2f5"/>
+  <path d="M0 0 H64 V1.9 Q57 3.2 49 1.8 Q41 0.8 33 2.4 Q24 3.6 16 1.8 Q8 0.9 0 1.9 Z" fill="#ebfbff"/>
+  <g fill="#dcf7ff">
+    <ellipse cx="12" cy="5.0" rx="2.6" ry="0.75"/>
+    <ellipse cx="34" cy="5.3" rx="3.1" ry="0.7"/>
+    <ellipse cx="54" cy="4.9" rx="2.5" ry="0.7"/>
+    <circle cx="23" cy="6.2" r="0.75"/>
+    <circle cx="45" cy="5.8" r="0.7"/>
+  </g>
+</svg>

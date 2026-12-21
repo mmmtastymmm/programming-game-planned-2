@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Flooded status mark: three crisp azure waves in a dark-slate badge -->
+  <circle cx="32" cy="32" r="28" fill="#171d26" stroke="#4cb3ff" stroke-width="4.5"/>
+  <g fill="none" stroke="#5ec2ff" stroke-width="4.8" stroke-linecap="round">
+    <path d="M13 22 Q20 15 26 22 T38 22 T51 22"/>
+    <path d="M13 33 Q20 26 26 33 T38 33 T51 33"/>
+    <path d="M13 44 Q20 37 26 44 T38 44 T51 44"/>
+  </g>
+</svg>

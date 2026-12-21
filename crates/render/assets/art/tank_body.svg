@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Water tank drum: dark matte pressure-vessel wall with bolted vertical ribs and white level-gauge graduations -->
+  <defs>
+    <linearGradient id="tk-wall" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1f2733"/>
+      <stop offset="50%" stop-color="#2a3545"/>
+      <stop offset="100%" stop-color="#1f2733"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#tk-wall)"/>
+  <!-- Vertical structural ribs (tile cleanly round cylinder) -->
+  <g fill="#394659" stroke="#12171f" stroke-width="1">
+    <rect x="0" y="0" width="5" height="64"/>
+    <rect x="30" y="0" width="5" height="64"/>
+    <rect x="60" y="0" width="4" height="64"/>
+  </g>
+  <!-- Horizontal weld seams -->
+  <g stroke="#141a23" stroke-width="1.3">
+    <line x1="0" y1="16" x2="64" y2="16"/>
+    <line x1="0" y1="32" x2="64" y2="32"/>
+    <line x1="0" y1="48" x2="64" y2="48"/>
+  </g>
+  <!-- Sight-glass level graduation ticks -->
+  <g stroke="#8ea9c4" stroke-width="1.2" opacity="0.7">
+    <line x1="12" y1="12" x2="22" y2="12"/>
+    <line x1="14" y1="20" x2="20" y2="20"/>
+    <line x1="12" y1="28" x2="22" y2="28"/>
+    <line x1="14" y1="36" x2="20" y2="36"/>
+    <line x1="12" y1="44" x2="22" y2="44"/>
+    <line x1="14" y1="52" x2="20" y2="52"/>
+    <line x1="42" y1="12" x2="52" y2="12"/>
+    <line x1="44" y1="20" x2="50" y2="20"/>
+    <line x1="42" y1="28" x2="52" y2="28"/>
+    <line x1="44" y1="36" x2="50" y2="36"/>
+    <line x1="42" y1="44" x2="52" y2="44"/>
+    <line x1="44" y1="52" x2="50" y2="52"/>
+  </g>
+</svg>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Industrial waste/slag texture: sour olive-ochre granular sludge & rubble chunks -->
+  <defs>
+    <linearGradient id="ws-base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#70661e"/>
+      <stop offset="55%" stop-color="#5c5215"/>
+      <stop offset="100%" stop-color="#48400e"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#ws-base)"/>
+  <!-- Mottled sludge pockets -->
+  <path d="M6 12 Q16 7 24 15 Q26 24 15 26 Q6 24 6 12 Z" fill="#4c4412" opacity="0.8"/>
+  <path d="M36 32 Q48 28 55 37 Q54 48 42 48 Q34 43 36 32 Z" fill="#463e10" opacity="0.78"/>
+  <path d="M32 8 Q44 5 52 14 Q48 23 36 22 Q29 17 32 8 Z" fill="#7c7224" opacity="0.65"/>
+  <!-- Embedded scrap/cinder chunks -->
+  <g fill="#3a3310">
+    <polygon points="14,38 21,36 23,43 16,45"/>
+    <polygon points="44,18 50,16 52,22 46,24"/>
+    <polygon points="28,52 35,50 37,56 30,57"/>
+  </g>
+  <g fill="#8c802b" opacity="0.75">
+    <circle cx="18" cy="18" r="2.2"/>
+    <circle cx="48" cy="40" r="2.0"/>
+    <circle cx="11" cy="52" r="1.8"/>
+    <circle cx="34" cy="28" r="1.6"/>
+  </g>
+</svg>

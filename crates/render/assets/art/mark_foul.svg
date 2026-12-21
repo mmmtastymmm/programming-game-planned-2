@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Fouled water status mark: water drop with settled waste silt & flecks in a dark-slate badge -->
+  <circle cx="32" cy="32" r="28" fill="#171d26" stroke="#d4aa32" stroke-width="4.5"/>
+  <path d="M32 11 C32 11 46 29 46 39 A14 14 0 0 1 18 39 C18 29 32 11 32 11 Z" fill="#4cb3ff"/>
+  <!-- Settled waste sediment in belly -->
+  <path d="M19 41 Q26 37 32 41 T45 41 A14 14 0 0 1 19 41 Z" fill="#c99b26"/>
+  <g fill="#c99b26">
+    <circle cx="27" cy="33" r="2.4"/>
+    <circle cx="36" cy="34" r="2.2"/>
+    <circle cx="32" cy="25" r="2.0"/>
+  </g>
+</svg>

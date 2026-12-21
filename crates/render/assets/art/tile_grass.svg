@@ -1,24 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- grass: mottled green meadow; edges stay base-colored so tiling is seamless -->
-  <rect width="64" height="64" fill="#335c38"/>
-  <!-- darker mottling patches -->
-  <path d="M10 12 Q18 8 24 14 Q26 22 18 24 Q10 24 10 12 Z" fill="#2c5030"/>
-  <path d="M40 34 Q50 30 54 38 Q54 46 44 46 Q38 42 40 34 Z" fill="#2c5030"/>
-  <path d="M14 44 Q22 40 26 46 Q26 54 18 54 Q12 52 14 44 Z" fill="#2f5434"/>
-  <!-- lighter sun patches -->
-  <path d="M34 10 Q44 6 48 12 Q48 20 38 20 Q32 16 34 10 Z" fill="#3a6840"/>
-  <!-- grass tufts -->
-  <g stroke="#4a7a4f" stroke-width="1.6" stroke-linecap="round" fill="none">
-    <path d="M20 32 L18 27 M22 32 L22 26 M24 32 L26 28"/>
-    <path d="M46 22 L44 17 M48 22 L48 16 M50 22 L52 18"/>
-    <path d="M32 50 L30 45 M34 50 L34 44 M36 50 L38 46"/>
+  <!-- Highland sage meadow grass (frame 0): velvety warm sunlit sage-emerald turf with hairline bevel -->
+  <defs>
+    <linearGradient id="g-base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#537949"/>
+      <stop offset="55%" stop-color="#486c40"/>
+      <stop offset="100%" stop-color="#3f6138"/>
+    </linearGradient>
+    <radialGradient id="g-sun" cx="0.35" cy="0.30" r="0.65">
+      <stop offset="0%" stop-color="#69915c" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#69915c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" fill="url(#g-base)"/>
+  <rect width="64" height="64" fill="url(#g-sun)"/>
+  <path d="M6 12 Q18 6 28 14 Q30 24 18 27 Q6 25 6 12 Z" fill="#406138" opacity="0.38"/>
+  <path d="M36 34 Q49 28 57 38 Q56 50 42 51 Q33 46 36 34 Z" fill="#3d5d36" opacity="0.35"/>
+  <path d="M30 8 Q44 5 52 13 Q50 23 38 23 Q28 18 30 8 Z" fill="#5d8452" opacity="0.34"/>
+  <rect x="0.6" y="0.6" width="62.8" height="62.8" fill="none" stroke="#334f2e" stroke-width="1.2" opacity="0.36"/>
+  <line x1="1.5" y1="1.2" x2="62.5" y2="1.2" stroke="#7ba36d" stroke-width="0.8" opacity="0.24"/>
+  <line x1="1.2" y1="1.5" x2="1.2" y2="62.5" stroke="#7ba36d" stroke-width="0.8" opacity="0.18"/>
+  <g stroke="#6c9460" stroke-width="1.15" stroke-linecap="round" fill="none" opacity="0.56">
+    <path d="M18 30 Q17 27 16.5 25.5 M20 30 Q20 26.8 20 25 M22 30 Q23 27.5 23.8 26.3"/>
+    <path d="M46 21 Q45 18.2 44.5 16.8 M48 21 Q48 18 48 16.5 M50 21 Q51 18.6 51.8 17.4"/>
+    <path d="M31 50 Q30 47.2 29.5 45.8 M33 50 Q33 47 33 45.5 M35 50 Q36 47.6 36.8 46.4"/>
   </g>
-  <!-- specks -->
-  <g fill="#42714a">
-    <circle cx="12" cy="30" r="1.2"/>
-    <circle cx="54" cy="14" r="1.2"/>
-    <circle cx="44" cy="54" r="1.2"/>
-    <circle cx="28" cy="20" r="1.0"/>
-    <circle cx="52" cy="50" r="1.0"/>
+  <g fill="#7ba36d" opacity="0.45">
+    <circle cx="12" cy="48" r="0.9"/>
+    <circle cx="52" cy="46" r="0.9"/>
+    <circle cx="28" cy="16" r="0.8"/>
   </g>
 </svg>

@@ -18,10 +18,10 @@ use crate::palette::Drape;
 use crate::palette::{
     AQUEDUCT_DECK, AQUEDUCT_LEGS, BOT_HALF, COMPOSTER_FLOOR, COMPOSTER_HALF, COMPOSTER_POST,
     FLAME_HALF, Frame, HAZE_MIDDLE, INCINERATOR_BLOCK, INCINERATOR_STACK_AT,
-    INCINERATOR_STACK_RISE, Interface, LANDFILL_FLOOR, LANDFILL_HALF, LANDFILL_WALL, LENS_BARREL_Z,
-    LENS_GLASS_Z, LENS_Y, LEVEL_RISE, MARK_HALF, PURIFIER_FUNNEL, PURIFIER_HALF, PURIFIER_HEAD,
-    PURIFIER_RADIUS, Palette, ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM, SPOUT_POST, TANK_HALF, TANK_RIM,
-    WATER_SINK, block_y_off, body_half, tint,
+    INCINERATOR_STACK_HALF, INCINERATOR_STACK_RISE, Interface, LANDFILL_FLOOR, LANDFILL_HALF,
+    LANDFILL_WALL, LENS_BARREL_Z, LENS_GLASS_Z, LENS_Y, LEVEL_RISE, MARK_HALF, PURIFIER_FUNNEL,
+    PURIFIER_HALF, PURIFIER_HEAD, PURIFIER_RADIUS, Palette, ROCK_HEIGHT, SLAB_HALF, SPOUT_ARM,
+    SPOUT_POST, TANK_HALF, TANK_RIM, WATER_SINK, block_y_off, body_half, tint,
 };
 use crate::power::{self, WireLook};
 use crate::views::{self, Shown, Tint};
@@ -59,6 +59,8 @@ pub struct TileLook {
     pub slope: (i32, i32),
     pub ore: bool,
     pub mask: u8,
+    /// NESW bitmask of wet neighbours for shoreline foam (`0b1111` when none).
+    pub water_mask: u8,
     pub paint: Option<String>,
     pub overlay: Option<String>,
     /// The player's team's plans here, drawn as their effect (Q37).
@@ -544,11 +546,14 @@ pub fn setup(
     let player = driver.0.player;
     if let Some(team) = snap.teams.iter().find(|t| t.id == player) {
         for (p, _) in &team.tiles {
+            let col = p.x.rem_euclid(4) as usize;
+            let row = (-p.y).rem_euclid(4) as usize;
+            let mesh = palette.cover_slices[row * 4 + col].clone();
             let e = commands
                 .spawn((
                     FogCover,
                     DespawnOnEnter(Screen::Start),
-                    Mesh3d(palette.cover_quad.clone()),
+                    Mesh3d(mesh),
                     MeshMaterial3d(palette.unknown_mat.clone()),
                     Transform::from_translation(frame.tile_xyz(*p, tuning.unknown_top + 0.04)),
                 ))
@@ -579,18 +584,32 @@ pub fn setup(
         }
     }
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.75, 0.78, 0.92),
-        brightness: 250.0,
+        color: Color::srgb(0.78, 0.84, 0.95),
+        brightness: 380.0,
         ..default()
     });
+    // Warm sunlit key light casting crisp diorama shadows.
     commands.spawn((
         DespawnOnEnter(Screen::Start),
         DirectionalLight {
-            illuminance: 10_000.0,
+            color: Color::srgb(1.0, 0.96, 0.89),
+            illuminance: 16_500.0,
             shadow_maps_enabled: true,
             ..default()
         },
-        Transform::from_xyz(6.0, 14.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(7.0, 15.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    // Soft cool sky-blue fill from the opposite azimuth so shaded slopes and
+    // machine housings keep crisp readable form without double shadows.
+    commands.spawn((
+        DespawnOnEnter(Screen::Start),
+        DirectionalLight {
+            color: Color::srgb(0.68, 0.82, 1.0),
+            illuminance: 3_200.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-8.0, 10.0, -7.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // Start over the player's printer.
     let home = snap
@@ -699,6 +718,12 @@ fn look_of(
             mask |= 1 << bit;
         }
     }
+    let mut water_mask = 0u8;
+    for (bit, neighbour) in wet_beside.iter().enumerate() {
+        if neighbour.is_some() {
+            water_mask |= 1 << bit;
+        }
+    }
     TileLook {
         state: mem.state,
         terrain: mem.terrain,
@@ -711,6 +736,7 @@ fn look_of(
         slope,
         ore,
         mask,
+        water_mask,
         paint: mem.paint.clone(),
         overlay: mem.overlay.clone(),
         plans,
@@ -1224,7 +1250,7 @@ fn spawn_plans(
             Model::Site => (palette.site_cube.clone(), palette.site_mat.clone()),
             Model::Printer => (palette.printer_box.clone(), palette.printer_mat.clone()),
             Model::Solar => (palette.panel_plate.clone(), palette.panel_mat.clone()),
-            Model::Charger => (palette.charger_block.clone(), palette.neutral_mat.clone()),
+            Model::Charger => (palette.charger_block.clone(), palette.charger_mat.clone()),
             Model::Pylon => (palette.pylon_mast.clone(), palette.neutral_mat.clone()),
             // Q67's four, each as its own body: the pump's drum, the
             // tank's, the spout's post and the aqueduct's arch.
@@ -1233,7 +1259,7 @@ fn spawn_plans(
             // see-through reads as a shadow on the tile.
             Model::Tank => (palette.tank_drum.clone(), palette.neutral_mat.clone()),
             Model::Spout => (palette.spout_post.clone(), palette.neutral_mat.clone()),
-            Model::Aqueduct => (palette.aqueduct_arch.clone(), palette.neutral_mat.clone()),
+            Model::Aqueduct => (palette.aqueduct_arch.clone(), palette.aqueduct_mat.clone()),
             // Q69's four, each as its own body: the landfill's tray, in
             // the neutral body as the tank's drum is and for its reason,
             // the composter's bin, the incinerator's furnace and stack,
@@ -1570,7 +1596,7 @@ fn spawn_tile(
                     Mesh3d(palette.segment.clone()),
                     MeshMaterial3d(earth),
                     Transform::from_translation(frame.tile_xyz(p, ground / 2.0 - SLAB_HALF))
-                        .with_scale(Vec3::new(0.96, ground, 0.96)),
+                        .with_scale(Vec3::new(0.99, ground, 0.99)),
                 ))
                 .id(),
         );
@@ -1579,9 +1605,9 @@ fn spawn_tile(
     // that lies on the ground; a mesh of its own, since it covers paint,
     // plans and markers that are see-through too.
     let depth = look.water as f32 / water_parts.max(1) as f32 * LEVEL_RISE;
-    // A spring and a sink (Q65): a ring on the ground, and a cone that
-    // floats above the water's surface however deep it stands — point up
-    // where water comes up, point down where it goes down.
+    // A spring and a sink (Q65): a machined stone/steel wellhead collar on the
+    // riverbed, a glowing ring inside it, and a cone floating over the water's
+    // surface — point up for a spring, point down for a sink.
     if look.spring || look.sink {
         let live = if look.spring {
             palette.spring_mat.clone()
@@ -1589,20 +1615,44 @@ fn spawn_tile(
             palette.sink_mat.clone()
         };
         let marker = mat(palette, live);
+        let collar_mat = mat(palette, palette.trim_dark_mat.clone());
+        let rim_mat = mat(palette, palette.neutral_mat.clone());
         let turn = if look.spring {
             Quat::IDENTITY
         } else {
             Quat::from_rotation_x(std::f32::consts::PI)
         };
+        out.push(
+            commands
+                .spawn((
+                    DespawnOnEnter(Screen::Start),
+                    Mesh3d(palette.unit_cylinder.clone()),
+                    MeshMaterial3d(rim_mat),
+                    Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF + 0.02))
+                        .with_scale(Vec3::new(0.76, 0.04, 0.76)),
+                ))
+                .id(),
+        );
+        out.push(
+            commands
+                .spawn((
+                    DespawnOnEnter(Screen::Start),
+                    Mesh3d(palette.unit_cylinder.clone()),
+                    MeshMaterial3d(collar_mat),
+                    Transform::from_translation(frame.tile_xyz(p, ground + SLAB_HALF + 0.032))
+                        .with_scale(Vec3::new(0.58, 0.03, 0.58)),
+                ))
+                .id(),
+        );
         for (mesh, y, rotation) in [
             (
                 palette.source_ring.clone(),
-                ground + SLAB_HALF + 0.02,
+                ground + SLAB_HALF + depth.max(0.04) + 0.015,
                 Quat::IDENTITY,
             ),
             (
                 palette.source_cone.clone(),
-                ground + SLAB_HALF + depth + 0.32,
+                ground + SLAB_HALF + depth + 0.30,
                 turn,
             ),
         ] {
@@ -1660,6 +1710,27 @@ fn spawn_tile(
                 ))
                 .id(),
         );
+        // Crisp alpha-tested shoreline foam along every side that meets dry
+        // ground or rock (skipped for interior lake tiles where mask == 0b1111).
+        if look.water_mask != 0b1111 && look.murk < 3 {
+            let foam_live = palette.water_foam_mats[look.water_mask as usize].clone();
+            let foam = mat(palette, foam_live);
+            out.push(
+                commands
+                    .spawn((
+                        DespawnOnEnter(Screen::Start),
+                        Mesh3d(palette.water_foam_quad.clone()),
+                        MeshMaterial3d(foam),
+                        Transform::from_translation(
+                            frame.tile_xyz(p, ground + SLAB_HALF + depth + 0.011),
+                        )
+                        .with_rotation(turn)
+                        .with_scale(stretch),
+                        bevy::light::NotShadowCaster,
+                    ))
+                    .id(),
+            );
+        }
     }
     let top = top_of(look);
     let surface = surface_of(look);
@@ -1955,12 +2026,11 @@ fn body_mat(
             0.9,
         ),
         // A neutral body; its team is its lamp (Q62, Q67).
-        Model::Solar
-        | Model::Charger
-        | Model::Pylon
-        | Model::Pump
-        | Model::Spout
-        | Model::Aqueduct => return palette.neutral_mat.clone(),
+        Model::Solar | Model::Pylon | Model::Pump | Model::Spout => {
+            return palette.neutral_mat.clone();
+        }
+        Model::Charger => return palette.charger_mat.clone(),
+        Model::Aqueduct => return palette.aqueduct_mat.clone(),
         // Q69's four, each in a color of its own, its team its lamp: a
         // landfill's dark liner, a composter's green, an incinerator's
         // brick and a purifier's pale drum.
@@ -2326,8 +2396,21 @@ fn spawn_machine(
                     ));
                 }
                 Model::Solar => {
-                    // A low plate tilted toward the default camera, and a
-                    // lamp at its foot in its team's color.
+                    // A low plate tilted toward the default camera, on a
+                    // dark alloy mounting strut, and a lamp at its foot.
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, PANEL_RISE * 0.5, -0.06)
+                            .with_scale(Vec3::new(0.11, PANEL_RISE, 0.11)),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, PANEL_RISE - 0.025, -0.04)
+                            .with_rotation(Quat::from_rotation_x(PANEL_TILT))
+                            .with_scale(Vec3::new(0.84, 0.035, 0.66)),
+                    ));
                     parent.spawn((
                         Mesh3d(palette.panel_plate.clone()),
                         MeshMaterial3d(palette.panel_mat.clone()),
@@ -2338,12 +2421,30 @@ fn spawn_machine(
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.32, 0.01, 0.4));
                 }
                 Model::Charger => {
-                    // A gauge on the face toward the default camera that
-                    // fills with its charge, and a lamp on top.
+                    // Dark machined plinth, top cooling cap, recessed gauge
+                    // bezel, live charge gauge and team beacon on top.
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, -0.17, 0.0)
+                            .with_scale(Vec3::new(0.65, 0.07, 0.65)),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, 0.21, 0.0)
+                            .with_scale(Vec3::new(0.52, 0.035, 0.52)),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, 0.0, 0.299)
+                            .with_scale(Vec3::new(0.24, 0.36, 0.012)),
+                    ));
                     parent.spawn((
                         Mesh3d(palette.segment.clone()),
                         MeshMaterial3d(palette.gauge_bg_mat.clone()),
-                        Transform::from_xyz(0.0, 0.0, 0.303).with_scale(Vec3::new(0.2, 0.32, 0.01)),
+                        Transform::from_xyz(0.0, 0.0, 0.305).with_scale(Vec3::new(0.2, 0.32, 0.01)),
                     ));
                     gauge = Some(
                         parent
@@ -2351,42 +2452,79 @@ fn spawn_machine(
                                 ChargeFill,
                                 Mesh3d(palette.segment.clone()),
                                 MeshMaterial3d(palette.gauge_fill_mat.clone()),
-                                Transform::from_xyz(0.0, -GAUGE_HALF, 0.31)
+                                Transform::from_xyz(0.0, -GAUGE_HALF, 0.312)
                                     .with_scale(Vec3::new(0.14, 0.004, 0.012)),
                             ))
                             .id(),
                     );
-                    spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, 0.25, 0.0));
+                    spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, 0.26, 0.0));
                 }
                 Model::Pylon => {
-                    // A lamp at its head, where its lines run.
+                    // Flanged steel footing, cross-arm with twin ceramic
+                    // insulators, and a team beacon at the head.
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, -0.41, 0.0)
+                            .with_scale(Vec3::new(0.28, 0.08, 0.28)),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.neutral_mat.clone()),
+                        Transform::from_xyz(0.0, -0.25, 0.0)
+                            .with_scale(Vec3::new(0.16, 0.26, 0.16)),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, 0.32, 0.0)
+                            .with_scale(Vec3::new(0.42, 0.045, 0.055)),
+                    ));
+                    for side in [-0.18, 0.18] {
+                        parent.spawn((
+                            Mesh3d(palette.unit_cylinder.clone()),
+                            MeshMaterial3d(palette.filter_mat.clone()),
+                            Transform::from_xyz(side, 0.36, 0.0)
+                                .with_scale(Vec3::new(0.065, 0.075, 0.065)),
+                        ));
+                    }
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, PYLON_LAMP, 0.0));
                 }
                 Model::Pump => {
-                    // A low drum with a riser of water standing on it,
-                    // a handle across the riser's head and a lamp on
-                    // the handle (Q67).
+                    // A low flanged drum with a collared riser of water,
+                    // a cross valve wheel across the head and a team lamp.
                     let top = body_half(model).y;
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, -top + 0.03, 0.0)
+                            .with_scale(Vec3::new(0.64, 0.06, 0.64)),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, top + 0.02, 0.0)
+                            .with_scale(Vec3::new(0.32, 0.05, 0.32)),
+                    ));
                     parent.spawn((
                         Mesh3d(palette.pump_riser.clone()),
                         MeshMaterial3d(palette.pipe_mat.clone()),
                         Transform::from_xyz(0.0, top + 0.11, 0.0),
                     ));
-                    parent.spawn((
-                        Mesh3d(palette.segment.clone()),
-                        MeshMaterial3d(palette.lens_barrel_mat.clone()),
-                        Transform::from_xyz(0.0, top + 0.24, 0.0)
-                            .with_scale(Vec3::new(0.46, 0.04, 0.07)),
-                    ));
+                    for rot in [0.0, FRAC_PI_2] {
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.lens_barrel_mat.clone()),
+                            Transform::from_xyz(0.0, top + 0.24, 0.0)
+                                .with_rotation(Quat::from_rotation_y(rot))
+                                .with_scale(Vec3::new(0.44, 0.04, 0.065)),
+                        ));
+                    }
                     spawn_lamp(parent, palette, &lamp_mat, Vec3::new(0.0, top + 0.31, 0.0));
                 }
                 Model::Tank => {
-                    // A tall dark drum between a lid and a foot, with a
-                    // sleeve of water round it that rises with what it
-                    // holds, so its fill reads from any side (Q67); and
-                    // a lamp on its lid.
-                    // The lid stands proud of the drum's head, which it
-                    // would otherwise lie in the plane of and fight.
+                    // A tall dark graduated drum between heavy flanged caps,
+                    // a rising sleeve of water, top hatch and team lamp.
                     for at in [TANK_HALF, TANK_RIM / 2.0 - TANK_HALF] {
                         parent.spawn((
                             Mesh3d(palette.tank_rim.clone()),
@@ -2394,6 +2532,12 @@ fn spawn_machine(
                             Transform::from_xyz(0.0, at, 0.0),
                         ));
                     }
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, TANK_HALF + TANK_RIM * 0.55, 0.0)
+                            .with_scale(Vec3::new(0.36, 0.035, 0.36)),
+                    ));
                     tank_fill = Some(
                         parent
                             .spawn((
@@ -2409,14 +2553,18 @@ fn spawn_machine(
                         parent,
                         palette,
                         &lamp_mat,
-                        Vec3::new(0.0, TANK_HALF + TANK_RIM / 2.0 + 0.05, 0.0),
+                        Vec3::new(0.0, TANK_HALF + TANK_RIM / 2.0 + 0.06, 0.0),
                     );
                 }
                 Model::Spout => {
-                    // A post with a collar of water at its head and a
-                    // lamp on top. Its arm swings out over the tile it
-                    // pours onto, water falling from its end, and is
-                    // away while the spout is shut (Q67).
+                    // Flanged post with a blue pressure collar, swinging
+                    // discharge arm + stream and top team lamp.
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, -SPOUT_POST.y + 0.03, 0.0)
+                            .with_scale(Vec3::new(0.34, 0.06, 0.34)),
+                    ));
                     parent.spawn((
                         Mesh3d(palette.segment.clone()),
                         MeshMaterial3d(palette.pipe_mat.clone()),
@@ -2446,6 +2594,12 @@ fn spawn_machine(
                                 Transform::from_xyz(0.0, 0.0, -0.15 - reach / 2.0)
                                     .with_scale(Vec3::new(0.1, 0.08, reach)),
                             ));
+                            arm.spawn((
+                                Mesh3d(palette.unit_cylinder.clone()),
+                                MeshMaterial3d(palette.trim_dark_mat.clone()),
+                                Transform::from_xyz(0.0, -0.02, -SPOUT_REACH + 0.04)
+                                    .with_scale(Vec3::new(0.13, 0.09, 0.13)),
+                            ));
                             stream = arm
                                 .spawn((
                                     SpoutStream,
@@ -2460,8 +2614,28 @@ fn spawn_machine(
                     spout = Some((arm, stream));
                 }
                 Model::Aqueduct => {
-                    // Water along its trough, where its lines run, and
-                    // a lamp over it (Q67).
+                    // Stone-and-steel channel parapets, pier footings, water
+                    // along the trough, and a team lamp over it (Q67).
+                    for z in [-0.125, 0.125] {
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(0.0, AQUEDUCT_DECK.y + 0.025, z)
+                                .with_scale(Vec3::new(2.0 * AQUEDUCT_DECK.x, 0.05, 0.04)),
+                        ));
+                    }
+                    for side in [-1.0, 1.0] {
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(
+                                side * (AQUEDUCT_DECK.x - 0.08),
+                                -AQUEDUCT_DECK.y - AQUEDUCT_LEGS + 0.035,
+                                0.0,
+                            )
+                            .with_scale(Vec3::new(0.16, 0.07, 0.3)),
+                        ));
+                    }
                     parent.spawn((
                         Mesh3d(palette.segment.clone()),
                         MeshMaterial3d(palette.pipe_mat.clone()),
@@ -2479,11 +2653,8 @@ fn spawn_machine(
                     );
                 }
                 Model::Landfill => {
-                    // A wide, low tray, open to the sky, with its waste
-                    // lying in it: a fill that rises from its floor to
-                    // its brim with what it holds, and on that a heap
-                    // that grows with it, so that a full one stands
-                    // heaped over its walls (Q69). A lamp on a corner.
+                    // Containment tray, corner bollards, rising waste fill +
+                    // textured mound, and corner team lamp (Q69).
                     let inner = 2.0 * (LANDFILL_HALF.x - LANDFILL_WALL) - 0.01;
                     store_fill = Some(
                         parent
@@ -2510,6 +2681,14 @@ fn spawn_machine(
                             .id(),
                     );
                     let corner = LANDFILL_HALF.x - LANDFILL_WALL / 2.0;
+                    for (cx, cz) in [(-corner, -corner), (corner, -corner), (-corner, corner)] {
+                        parent.spawn((
+                            Mesh3d(palette.unit_cylinder.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(cx, LANDFILL_HALF.y + 0.03, cz)
+                                .with_scale(Vec3::new(0.07, 0.06, 0.07)),
+                        ));
+                    }
                     spawn_lamp(
                         parent,
                         palette,
@@ -2518,9 +2697,8 @@ fn spawn_machine(
                     );
                 }
                 Model::Composter => {
-                    // A tall green bin of slats, open at the top: what
-                    // it holds rises inside it, and shows between the
-                    // slats and from above (Q69). A lamp on a post.
+                    // Slatted green-steel bin with top reinforcing steel rim,
+                    // rising waste fill inside, and corner team lamp (Q69).
                     let inner = 2.0 * (COMPOSTER_HALF.x - 0.045);
                     store_fill = Some(
                         parent
@@ -2534,21 +2712,39 @@ fn spawn_machine(
                             ))
                             .id(),
                     );
+                    let rim_y = COMPOSTER_HALF.y + 0.012;
+                    let rim_at = COMPOSTER_HALF.x - 0.025;
+                    for side in [-1.0, 1.0] {
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(0.0, rim_y, side * rim_at).with_scale(Vec3::new(
+                                2.0 * COMPOSTER_HALF.x,
+                                0.028,
+                                0.045,
+                            )),
+                        ));
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(side * rim_at, rim_y, 0.0).with_scale(Vec3::new(
+                                0.045,
+                                0.028,
+                                2.0 * COMPOSTER_HALF.z,
+                            )),
+                        ));
+                    }
                     let corner = COMPOSTER_HALF.x - COMPOSTER_POST / 2.0;
                     spawn_lamp(
                         parent,
                         palette,
                         &lamp_mat,
-                        Vec3::new(corner, COMPOSTER_HALF.y + 0.05, corner),
+                        Vec3::new(corner, COMPOSTER_HALF.y + 0.06, corner),
                     );
                 }
                 Model::Incinerator => {
-                    // A brick furnace with a stack on one corner and a
-                    // grate beside it. A sleeve of waste round the
-                    // furnace rises with what it holds, as a tank's
-                    // does with its water; and while it burns the grate
-                    // glows and a flame stands on the stack and another
-                    // on the grate (Q69). A lamp on the corner in front.
+                    // Refractory firebrick kiln with cast-iron stack cap,
+                    // hearth grate, rising waste fill, animated flames & lamp.
                     let top = INCINERATOR_BLOCK.y;
                     store_fill = Some(
                         parent
@@ -2567,6 +2763,27 @@ fn spawn_machine(
                             ))
                             .id(),
                     );
+                    // Cast-iron chimney cap collar & furnace front door.
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(
+                            INCINERATOR_STACK_AT.x,
+                            top + INCINERATOR_STACK_RISE - 0.015,
+                            INCINERATOR_STACK_AT.y,
+                        )
+                        .with_scale(Vec3::new(
+                            2.0 * INCINERATOR_STACK_HALF + 0.04,
+                            0.045,
+                            2.0 * INCINERATOR_STACK_HALF + 0.04,
+                        )),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.segment.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, -0.05, INCINERATOR_BLOCK.z + 0.006)
+                            .with_scale(Vec3::new(0.24, 0.22, 0.018)),
+                    ));
                     let grate = Vec3::new(INCINERATOR_GRATE.x, top, INCINERATOR_GRATE.y);
                     parent.spawn((
                         Mesh3d(palette.segment.clone()),
@@ -2620,23 +2837,38 @@ fn spawn_machine(
                     );
                 }
                 Model::Purifier => {
-                    // A pale drum with a dark band round it and a lamp
-                    // on top. While it passes water, a wide funnel in
-                    // waste's color stands out from its inlet side and
-                    // a pipe of clean water, ending in a point, from
-                    // its outlet side: an arrow through the drum, the
-                    // way the water goes. Both are away while it passes
-                    // none (Q69).
+                    // Ceramic filtration drum with bolted steel clamp band,
+                    // base flange, top filter dome cap, team lamp & pipes.
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
+                        Transform::from_xyz(0.0, -PURIFIER_HALF + 0.025, 0.0).with_scale(
+                            Vec3::new(
+                                2.0 * PURIFIER_RADIUS + 0.08,
+                                0.05,
+                                2.0 * PURIFIER_RADIUS + 0.08,
+                            ),
+                        ),
+                    ));
+                    parent.spawn((
+                        Mesh3d(palette.unit_cylinder.clone()),
+                        MeshMaterial3d(palette.neutral_mat.clone()),
+                        Transform::from_xyz(0.0, PURIFIER_HALF + 0.02, 0.0).with_scale(Vec3::new(
+                            2.0 * PURIFIER_RADIUS - 0.04,
+                            0.04,
+                            2.0 * PURIFIER_RADIUS - 0.04,
+                        )),
+                    ));
                     parent.spawn((
                         Mesh3d(palette.purifier_band.clone()),
-                        MeshMaterial3d(palette.tank_mat.clone()),
+                        MeshMaterial3d(palette.trim_dark_mat.clone()),
                         Transform::default(),
                     ));
                     spawn_lamp(
                         parent,
                         palette,
                         &lamp_mat,
-                        Vec3::new(0.0, PURIFIER_HALF + 0.05, 0.0),
+                        Vec3::new(0.0, PURIFIER_HALF + 0.075, 0.0),
                     );
                     // Built passing north, which is -Z: cones point up
                     // as they are made, so each is tipped to point there.
@@ -2676,7 +2908,29 @@ fn spawn_machine(
                             .id(),
                     );
                 }
-                Model::Depot | Model::Site => {}
+                Model::Depot => {
+                    // Four corner steel bumper lugs grounding the cargo bay.
+                    let c = body_half(Model::Depot).x - 0.03;
+                    for (x, z) in [(-c, -c), (c, -c), (-c, c), (c, c)] {
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(x, 0.02, z).with_scale(Vec3::new(0.08, 0.34, 0.08)),
+                        ));
+                    }
+                }
+                Model::Site => {
+                    // Four vertical alloy scaffold posts framing the blueprint core.
+                    let c = body_half(Model::Site).x - 0.025;
+                    let h = 2.0 * body_half(Model::Site).y;
+                    for (x, z) in [(-c, -c), (c, -c), (-c, c), (c, c)] {
+                        parent.spawn((
+                            Mesh3d(palette.segment.clone()),
+                            MeshMaterial3d(palette.trim_dark_mat.clone()),
+                            Transform::from_xyz(x, 0.0, z).with_scale(Vec3::new(0.055, h, 0.055)),
+                        ));
+                    }
+                }
             }
             // A site's team is its outline (Q43): the body's own mesh, a
             // little larger. Every other machine's is its lights (Q45, Q47).
@@ -2886,7 +3140,8 @@ fn turned(dir: sim::map::Dir) -> Quat {
     })
 }
 
-/// A small lamp in its team's color, on a panel, a charger or a pylon.
+/// A small team-colored beacon set in a dark machined collar, on a
+/// panel, a charger, a pylon or any other building with a lamp.
 fn spawn_lamp(
     parent: &mut bevy::ecs::relationship::RelatedSpawnerCommands<ChildOf>,
     palette: &Palette,
@@ -2894,9 +3149,14 @@ fn spawn_lamp(
     at: Vec3,
 ) {
     parent.spawn((
-        Mesh3d(palette.segment.clone()),
+        Mesh3d(palette.unit_cylinder.clone()),
+        MeshMaterial3d(palette.trim_dark_mat.clone()),
+        Transform::from_translation(at - Vec3::Y * 0.03).with_scale(Vec3::new(0.145, 0.045, 0.145)),
+    ));
+    parent.spawn((
+        Mesh3d(palette.unit_cylinder.clone()),
         MeshMaterial3d(lit.clone()),
-        Transform::from_translation(at).with_scale(Vec3::splat(0.1)),
+        Transform::from_translation(at + Vec3::Y * 0.01).with_scale(Vec3::new(0.105, 0.075, 0.105)),
     ));
 }
 
@@ -3579,11 +3839,28 @@ pub fn animate(
 ) {
     // The haze drifts (Q70), while there is any: the live one, and not
     // a remembered tile's, which is as the team last saw it.
+    let now = time.elapsed_secs();
     if !ents.haze.is_empty()
         && let Some(mut m) = materials.get_mut(&palette.haze_mat)
     {
-        let drift = crate::palette::haze_drift(time.elapsed_secs());
+        let drift = crate::palette::haze_drift(now);
         m.uv_transform = bevy::math::Affine2::from_translation(drift);
+    }
+    // Live water caustic ripples flow continuously across lakes, rivers, pipes
+    // and tanks; remembered water twins stay frozen as last seen.
+    let water_drift = crate::palette::water_drift(now);
+    let water_uv = bevy::math::Affine2::from_translation(water_drift);
+    for mat_h in std::iter::once(&palette.water_mat)
+        .chain(std::iter::once(&palette.pipe_mat))
+        .chain(&palette.murk_mats)
+    {
+        if let Some(mut m) = materials.get_mut(mat_h) {
+            m.uv_transform = water_uv;
+        }
+    }
+    // Unexplored fog-of-war cloud banks drift serenely across the frontier.
+    if let Some(mut m) = materials.get_mut(&palette.unknown_mat) {
+        m.uv_transform = bevy::math::Affine2::from_translation(crate::palette::fog_drift(now));
     }
     *clock += time.delta_secs();
     if *clock < 0.45 {
@@ -3591,10 +3868,8 @@ pub fn animate(
     }
     *clock = 0.0;
     *frame = (*frame + 1) % 3;
-    for ground in [&palette.ground_mat, &palette.damp_mat] {
-        if let Some(mut m) = materials.get_mut(ground) {
-            m.base_color_texture = Some(palette.ground_frames[*frame].clone());
-        }
+    if let Some(mut m) = materials.get_mut(&palette.ground_mat) {
+        m.base_color_texture = Some(palette.ground_frames[*frame].clone());
     }
     for (mats, frames) in [
         (&palette.water_mats, &palette.water_frames),
